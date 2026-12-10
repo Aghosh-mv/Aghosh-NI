@@ -1,13 +1,11 @@
-# NI Core - Brain-Like Mechanisms
+"""NI - Natural Intelligence.
 
-This is not a chatbot. This is not an LLM wrapper.
+A brain-mechanism simulation, not an LLM wrapper: spiking neurons,
+Hebbian/STDP synapses, neuromodulation, oscillations, emotional
+tagging, memory systems, and thalamic attention gating.
+"""
 
-This is a system made of:
-- Spiking neurons
-- Hebbian synapses
-- Chemical modulation
-- Oscillatory timing
-- Emotional tagging
-- Memory consolidation
+from .brain import NIBrain
 
-Behavior emerges from mechanisms. No central controller.
+__all__ = ["NIBrain"]
+__version__ = "0.2.0"
