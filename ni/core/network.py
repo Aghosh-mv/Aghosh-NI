@@ -11,7 +11,6 @@ Properties:
 - Behavior emerges from dynamics
 """
 
-import time
 import random
 from typing import Optional
 from .neuron import Neuron, Spike
@@ -24,13 +23,24 @@ class NeuralNetwork:
 
     Not a feedforward network. Not a transformer.
     A recurrent, plastic, spiking network.
+
+    Synaptic transmission is scaled by ``synaptic_gain`` (mV per unit
+    weight): synapse weights live in [0, 1] while membrane potentials
+    are in mV, so a weight of 0.5 should deliver roughly an EPSP of
+    ~10 mV in one step if the pre-neuron just fired.
     """
+
+    synaptic_gain = 20.0
 
     def __init__(self):
         self.neurons: dict[str, Neuron] = {}
         self.synapses: dict[str, Synapse] = {}
         self.time = 0.0
         self.dt = 1.0  # Time step in ms
+        # Queued external current, applied exactly once by the next
+        # step() (previously stimulate() drove the neuron directly
+        # AND step() drove it again: double-drive).
+        self._pending: dict[str, float] = {}
 
         # Global state
         self.total_spikes = 0
@@ -56,7 +66,7 @@ class NeuralNetwork:
         if post_id not in self.neurons:
             raise ValueError(f"Post-synaptic neuron {post_id} not found")
 
-        synapse_id = f"{pre_id}→{post_id}"
+        synapse_id = f"{pre_id}->{post_id}"
 
         # Check if connection already exists
         if synapse_id in self.synapses:
@@ -86,10 +96,45 @@ class NeuralNetwork:
         self.add_synapse(id_a, id_b, weight, synapse_type)
         self.add_synapse(id_b, id_a, weight, synapse_type)
 
+    def build_recurrent(self, n_hidden: int = 32, density: float = 0.4,
+                        weight: float = 0.02, seed: int = 42) -> list[str]:
+        """Create a seeded recurrent hidden pool.
+
+        Every hidden neuron connects to every other hidden neuron with
+        probability ``density``. This is what makes STDP able to learn:
+        without synapses, neurons are isolated and nothing can change.
+        Returns the pool ids (``hidden_0`` ... ``hidden_{n-1}``).
+        """
+        rng = random.Random(seed)
+        pool = []
+        for i in range(n_hidden):
+            nid = f"hidden_{i}"
+            self.add_neuron(nid)
+            pool.append(nid)
+        for i, pre in enumerate(pool):
+            for j, post in enumerate(pool):
+                if i == j:
+                    continue
+                if rng.random() < density:
+                    self.add_synapse(pre, post, weight=weight)
+        return pool
+
+    def connect_input_to_pool(self, input_id: str, pool: list[str],
+                              weight: float = 0.5):
+        """Wire a sensory input neuron into every neuron in ``pool``."""
+        if input_id not in self.neurons:
+            raise ValueError(f"Input neuron {input_id} not found")
+        for post in pool:
+            self.add_synapse(input_id, post, weight=weight)
+
     def stimulate(self, neuron_id: str, current: float):
-        """Inject current into a neuron."""
+        """Queue external current for this neuron.
+
+        The queued current is applied exactly once by the next
+        ``step()``; it does not drive the neuron immediately.
+        """
         if neuron_id in self.neurons:
-            self.neurons[neuron_id].receive_input(current, self.dt)
+            self._pending[neuron_id] = self._pending.get(neuron_id, 0.0) + current
 
     def step(self) -> list[Spike]:
         """
@@ -98,20 +143,26 @@ class NeuralNetwork:
         """
         self.time += self.dt
         all_spikes = []
+        # Snapshot spiking state up front so updates within this step
+        # do not depend on dict iteration order.
+        recently_spiked = {
+            nid for nid, n in self.neurons.items()
+            if n.time_since_spike < 1.5
+        }
+
+        pending, self._pending = self._pending, {}
 
         # 1. Each neuron updates based on inputs
         for neuron in self.neurons.values():
-            # Calculate total input from incoming synapses
-            total_input = 0.0
+            neuron.sim_ms = self.time
+            neuron.use_sim_time = True
+            # Queued external input, applied once.
+            total_input = pending.pop(neuron.id, 0.0)
+            # Synaptic input from recently spiked pre-neurons.
             for pre_id, _ in neuron.incoming:
-                # Find synapse
-                synapse_id = f"{pre_id}→{neuron.id}"
-                if synapse_id in self.synapses:
-                    syn = self.synapses[synapse_id]
-                    # If pre-synaptic neuron spiked recently, transmit
-                    pre_neuron = self.neurons[pre_id]
-                    if pre_neuron.time_since_spike < 2.0:  # Spiked in last 2ms
-                        total_input += syn.transmit()
+                synapse_id = f"{pre_id}->{neuron.id}"
+                if synapse_id in self.synapses and pre_id in recently_spiked:
+                    total_input += self.synapses[synapse_id].transmit() * self.synaptic_gain
 
             # Update membrane potential
             spiked = neuron.receive_input(total_input, self.dt)
@@ -122,16 +173,22 @@ class NeuralNetwork:
                     all_spikes.append(spike)
                     self.total_spikes += 1
 
-                    # Notify post-synaptic synapses
+                    # STDP: this neuron fired AFTER its pre-neurons.
+                    for pre_id, _ in neuron.incoming:
+                        syn = self.synapses.get(f"{pre_id}->{neuron.id}")
+                        if syn is not None:
+                            syn.receive_post_spike(now_ms=self.time)
+                    # STDP: this neuron fired BEFORE its post-neurons
+                    # (handled when they fire, via their receive_post);
+                    # notify outgoing synapses of the pre-spike too.
                     for post_id, _ in neuron.outgoing:
-                        synapse_id = f"{neuron.id}→{post_id}"
-                        if synapse_id in self.synapses:
-                            self.synapses[synapse_id].receive_pre_spike()
+                        syn = self.synapses.get(f"{neuron.id}->{post_id}")
+                        if syn is not None:
+                            syn.receive_pre_spike(now_ms=self.time)
 
-        # 2. Update synapse statistics (STDP already happened in receive_*)
-        # Prune old spike traces
+        # 2. Prune old spike traces
         for syn in self.synapses.values():
-            syn.trace.prune(max_age_ms=100.0)
+            syn.trace.prune(max_age_ms=100.0, now_ms=self.time)
 
         # 3. Update network statistics
         active_neurons = sum(1 for n in self.neurons.values() if n.time_since_spike < 10.0)
@@ -144,7 +201,7 @@ class NeuralNetwork:
         return self.neurons.get(neuron_id)
 
     def get_synapse(self, pre_id: str, post_id: str) -> Optional[Synapse]:
-        return self.synapses.get(f"{pre_id}→{post_id}")
+        return self.synapses.get(f"{pre_id}->{post_id}")
 
     @property
     def neuron_count(self) -> int:
@@ -167,7 +224,6 @@ class NeuralNetwork:
 
     def get_stats(self) -> dict:
         """Get network statistics."""
-        weights = [s.weight for s in self.synapses.values()]
         strong = sum(1 for s in self.synapses.values() if s.is_strong)
         weak = sum(1 for s in self.synapses.values() if s.is_weak)
 

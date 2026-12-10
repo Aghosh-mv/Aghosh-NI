@@ -34,9 +34,14 @@ class SynapticTrace:
         if self.post_spikes is None:
             self.post_spikes = []
 
-    def prune(self, max_age_ms: float = 100.0):
-        """Remove old spikes beyond STDP window."""
-        now = time.time() * 1000
+    def prune(self, max_age_ms: float = 100.0, now_ms: float = None):
+        """Remove old spikes beyond STDP window.
+
+        ``now_ms`` must be supplied when traces hold simulated-clock
+        timestamps (as they do inside NeuralNetwork): pruning against
+        the wall clock deleted every simulated spike on the first step.
+        """
+        now = now_ms if now_ms is not None else time.time() * 1000
         self.pre_spikes = [t for t in self.pre_spikes if now - t < max_age_ms]
         self.post_spikes = [t for t in self.post_spikes if now - t < max_age_ms]
 
@@ -95,36 +100,37 @@ class Synapse:
         self.weaken_count = 0
         self.last_plasticity_time = 0.0
 
-    def receive_pre_spike(self):
-        """Called when pre-synaptic neuron fires."""
-        now = time.time() * 1000
+    def receive_pre_spike(self, now_ms: float = None):
+        """Called when pre-synaptic neuron fires (nearest-neighbour STDP).
+
+        If the post neuron fired strictly before this pre-spike, that
+        is anti-causality → WEAKEN, once, against the nearest post spike.
+        A same-timestamp post spike is ambiguous (discretised step), so
+        dt == 0 neither strengthens nor weakens here.
+        """
+        now = now_ms if now_ms is not None else time.time() * 1000
         self.trace.pre_spikes.append(now)
+        if self.trace.post_spikes:
+            dt = now - max(self.trace.post_spikes)
+            if 0 < dt < self.tau_minus * 5:
+                self._weaken(dt)
 
-        # Check for post-synaptic spikes that happened AFTER this pre-spike
-        # If post fires after pre → STRENGTHEN (causality)
-        for post_time in self.trace.post_spikes:
-            dt = now - post_time
-            if 0 < dt < self.tau_plus * 5:
-                # Post happened before pre - this is anti-causality
-                # WEAKEN
-                self._weaken(abs(dt))
+    def receive_post_spike(self, now_ms: float = None):
+        """Called when post-synaptic neuron fires (nearest-neighbour STDP).
 
-    def receive_post_spike(self):
-        """Called when post-synaptic neuron fires."""
-        now = time.time() * 1000
+        If the pre neuron fired before this post-spike → STRENGTHEN,
+        once, against the nearest pre spike. dt == 0 counts: two neurons
+        firing in the same discretised step with pre processed first is
+        the only same-step order this network can represent, and the
+        old strict ``0 < dt`` check made that case unlearnable.
+        """
+        now = now_ms if now_ms is not None else time.time() * 1000
         self.trace.post_spikes.append(now)
-
-        # Check for pre-synaptic spikes that happened BEFORE this post-spike
-        # If post fires after pre → STRENGTHEN (causality detected)
-        for pre_time in self.trace.pre_spikes:
-            dt = now - pre_time
-            if 0 < dt < self.tau_plus * 5:
-                # Post fired after pre - this is causality!
-                # STRENGTHEN
-                self._strengthen(abs(dt))
-
-        # Prune old spikes
-        self.trace.prune(max_age_ms=self.tau_plus * 5)
+        if self.trace.pre_spikes:
+            dt = now - max(self.trace.pre_spikes)
+            if 0 <= dt < self.tau_plus * 5:
+                self._strengthen(dt)
+        self.trace.prune(max_age_ms=self.tau_plus * 5, now_ms=now)
 
     def _strengthen(self, dt: float):
         """Strengthen synapse (LTP)."""

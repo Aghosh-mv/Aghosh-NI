@@ -149,8 +149,12 @@ class Hippocampus:
         scored_memories = []
 
         for memory in self.memories.values():
-            # Compute similarity (simple key overlap)
+            # Compute similarity (simple key overlap). A memory sharing
+            # no keys/values with the query is not a recall candidate:
+            # recency + emotion alone used to return every memory.
             score = self._compute_similarity(memory.content, query)
+            if score == 0.0:
+                continue
 
             # Context boost (if context provided)
             if context:
@@ -447,13 +451,15 @@ class MemorySystem:
         """Practice a procedure."""
         self.cerebellum.practice(name, success)
 
-    def consolidate(self):
+    def consolidate(self, force: bool = False):
         """
         Consolidate memories (like sleep).
         Transfers recent memories to long-term storage.
+        Pass ``force=True`` for an explicit think/sleep step, which
+        bypasses the hourly timer.
         """
         now = time.time()
-        if now - self.last_consolidation < self.consolidation_interval:
+        if not force and now - self.last_consolidation < self.consolidation_interval:
             return
 
         # Consolidate hippocampal memories

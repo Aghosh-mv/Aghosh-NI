@@ -55,8 +55,13 @@ class Neuron:
 
         # State
         self.potential = resting
-        self.last_spike_time = -1000.0  # Time of last spike
+        self.last_spike_time = -1000.0  # Time of last spike (ms)
         self.is_refractory = False
+        # Simulated clock (ms), driven by NeuralNetwork.step(). Using
+        # wall-clock here made refractory/spike timing depend on how
+        # fast the host happened to run the loop.
+        self.sim_ms = 0.0
+        self.use_sim_time = False
 
         # Connections
         self.incoming: list[tuple[str, float]] = []  # (source_id, weight)
@@ -75,8 +80,12 @@ class Neuron:
         self.total_input = 0.0
 
     @property
+    def _now_ms(self) -> float:
+        return self.sim_ms if self.use_sim_time else time.time() * 1000
+
+    @property
     def time_since_spike(self) -> float:
-        return time.time() * 1000 - self.last_spike_time  # Convert to ms
+        return self._now_ms - self.last_spike_time
 
     @property
     def in_refractory(self) -> bool:
@@ -119,7 +128,7 @@ class Neuron:
     def _fire(self) -> bool:
         """Fire an action potential."""
         self.potential = self.reset
-        self.last_spike_time = time.time() * 1000
+        self.last_spike_time = self._now_ms
         self.is_refractory = True
         self.spike_count += 1
 

@@ -67,19 +67,17 @@ class AttentionGating:
         Should this signal pass the attention gate?
         Based on priority and current load.
         """
-        # Check if gate is full
-        if len(self.attended) >= self.capacity:
-            # Can only attend if priority is very high
-            if signal.priority < 0.7:
-                self.inhibited.append(signal)
-                return False
-
         # Check priority threshold
         if signal.priority < self.gate_threshold:
             self.inhibited.append(signal)
             return False
 
-        # Pass the gate
+        # Capacity is concurrent, not cumulative: the gate holds the
+        # most recent `capacity` signals. A new signal that passes the
+        # threshold displaces the oldest attended one instead of being
+        # blocked forever once the gate has ever filled.
+        while len(self.attended) >= self.capacity:
+            self.attended.pop(0)
         self.attended.append(signal)
         return True
 

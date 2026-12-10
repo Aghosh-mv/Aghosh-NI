@@ -4,8 +4,15 @@ NI Brain - The Complete Natural Intelligence System
 NOT a chatbot. NOT an LLM wrapper.
 A system made of brain mechanisms that LEARNS and THINKS through those mechanisms.
 
+Clean loop (the revival/foundation rewrite):
+    perceive input
+      -> attention (thalamus gates it)
+      -> network (recurrent spiking neurons, STDP)
+      -> modulate (neuromodulators change plasticity/excitability)
+      -> remember (emotional weight decides what gets encoded)
+
 Components:
-- NeuralNetwork: Spiking neurons + Hebbian synapses
+- NeuralNetwork: Spiking neurons + Hebbian synapses (recurrent pool)
 - NeuromodulationSystem: Dopamine, serotonin, etc.
 - OscillationSystem: Gamma/theta timing
 - EmotionalSystem: Importance weighting
@@ -16,15 +23,25 @@ Behavior EMERGES from mechanisms interacting.
 No central controller. No token prediction.
 """
 
+import hashlib
 import time
-from typing import Optional
 
 from .core.network import NeuralNetwork
 from .core.neuromodulation import NeuromodulationSystem, Modulator
-from .oscillation.oscillator import OscillationSystem, WaveType
+from .oscillation.oscillator import OscillationSystem
 from .emotion.amygdala import EmotionalSystem, EmotionType
 from .memory.system import MemorySystem
-from .attention.thalamus import Thalamus
+from .attention.thalamus import Thalamus, AttentionSignal
+
+
+def stable_encode(value) -> float:
+    """Map a value to a stable float in [0, 1].
+
+    Uses SHA-256 instead of Python's ``hash()``, which is randomised
+    per process (PYTHONHASHSEED) and therefore changed every run.
+    """
+    digest = hashlib.sha256(str(value).encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big") / 2**32
 
 
 class NIBrain:
@@ -35,7 +52,8 @@ class NIBrain:
     It thinks through mechanisms, not token prediction.
     """
 
-    def __init__(self, name: str = "ni_brain"):
+    def __init__(self, name: str = "ni_brain", n_hidden: int = 32,
+                 seed: int = 42):
         self.name = name
         self.born_at = time.time()
 
@@ -47,6 +65,12 @@ class NIBrain:
         self.memory = MemorySystem()
         self.thalamus = Thalamus()
 
+        # Recurrent hidden pool: without these synapses the network
+        # is a bag of isolated neurons and STDP cannot learn anything.
+        self.hidden_pool = self.network.build_recurrent(
+            n_hidden=n_hidden, density=0.3, weight=0.02, seed=seed,
+        )
+
         # State
         self.awake = True
         self.consciousness_level = 0.5  # 0 = unconscious, 1 = fully conscious
@@ -56,22 +80,39 @@ class NIBrain:
         self.experience_count = 0
         self.learning_events = 0
 
-    def perceive(self, input_data: dict, source: str = "external") -> dict:
-        """
-        Perceive input from the world.
-        This is the START of processing - not the end.
+    # -- encoding helpers -------------------------------------------------
 
-        Flow:
-        1. Signal enters thalamus
-        2. Thalamus gates (filters)
-        3. If attended → process
-        4. If not → inhibit
+    def _encode_current(self, value) -> float:
+        """Sensory transduction: a value becomes drive current (mV-ish).
+
+        Any presented stimulus must be able to make its input neuron
+        fire within the 10-step window, whatever its raw magnitude.
         """
-        # 1. Thalamus receives signal
-        # Compute salience based on novelty and emotional content
+        if isinstance(value, bool):
+            return 12.0 if value else 5.0
+        if isinstance(value, (int, float)):
+            sign = -1.0 if value < 0 else 1.0
+            return sign * (8.0 + min(8.0, abs(float(value))))
+        return 5.0 + 10.0 * stable_encode(value)
+
+    def _ensure_input(self, key: str) -> str:
+        """Return the input neuron for ``key``, creating + wiring it."""
+        neuron_id = f"input_{key}"
+        if neuron_id not in self.network.neurons:
+            self.network.add_neuron(neuron_id)
+            self.network.connect_input_to_pool(neuron_id, self.hidden_pool,
+                                               weight=0.2)
+        return neuron_id
+
+    # -- the loop ----------------------------------------------------------
+
+    def perceive(self, input_data: dict, source: str = "external") -> dict:
+        """Perceive input: attention -> network -> modulate -> remember."""
         salience = self._compute_salience(input_data)
         relevance = self.thalamus.compute_relevance(
-            type('Signal', (), {'content': input_data})()
+            AttentionSignal(source=source, content=input_data,
+                            salience=salience, relevance=0.5,
+                            timestamp=time.time())
         )
 
         attended = self.thalamus.receive_signal(
@@ -80,180 +121,104 @@ class NIBrain:
             salience=salience,
             relevance=relevance,
         )
-
         if not attended:
-            # Signal was inhibited - didn't pass attention gate
             return {"status": "inhibited", "reason": "low_priority"}
 
-        # 2. Process attended signal
         result = self._process(input_data)
 
-        # 3. Store in memory
         emotional_weight = self._compute_emotional_weight(input_data)
-        self.memory.experience(input_data, emotional_weight)
-
+        memory = self.memory.experience(input_data, emotional_weight)
+        if memory is not None:
+            self.learning_events += 1
         self.experience_count += 1
-
+        result["memory_encoded"] = memory is not None
+        result["emotional_weight"] = round(emotional_weight, 3)
         return result
 
     def _process(self, input_data: dict) -> dict:
-        """
-        Process attended input through brain mechanisms.
-        No LLM. Just mechanisms.
-        """
-        # 1. Generate neural activity based on input
-        # Map input features to neurons
-        for key, value in input_data.items():
-            neuron_id = f"input_{key}"
-            if neuron_id not in self.network.neurons:
-                self.network.add_neuron(neuron_id)
-
-            # Stimulate corresponding neuron
-            if isinstance(value, (int, float)):
-                self.network.stimulate(neuron_id, float(value))
-            elif isinstance(value, str):
-                # Map string to numeric stimulation
-                hash_val = hash(value) % 100 / 100.0
-                self.network.stimulate(neuron_id, hash_val * 10.0)
-
-        # 2. Run network dynamics
+        """Process attended input through brain mechanisms. No LLM."""
+        # 1. Transduce each input into its neuron; run network dynamics.
+        # The stimulus is sustained across the 10 steps (a presented
+        # stimulus does not vanish after 1 ms), so each input neuron is
+        # driven once per step and the queued drive is applied exactly
+        # once per step by network.step().
+        input_neurons = [(k, self._ensure_input(k), v)
+                         for k, v in input_data.items()]
         spikes = []
         for _ in range(10):  # 10 time steps
-            step_spikes = self.network.step()
-            spikes.extend(step_spikes)
+            for _key, neuron_id, value in input_neurons:
+                self.network.stimulate(neuron_id, self._encode_current(value))
+            spikes.extend(self.network.step())
 
-        # 3. Update oscillations based on activity
+        # 2. Timing + emotion + neuromodulation.
         self.oscillations.update(dt=0.01)
-
-        # 4. Compute emotional response
         emotional_tags = self._compute_emotions(input_data)
-
-        # 5. Apply neuromodulation based on state
         self._update_neuromodulation(input_data, spikes)
 
-        # 6. Generate response based on network state
-        response = self._generate_response(spikes, emotional_tags)
-
-        return response
-
-    def _compute_salience(self, data: dict) -> float:
-        """
-        How attention-grabbing is this input?
-        Based on novelty and emotional content.
-        """
-        # Check if we've seen similar input before
-        similar_count = 0
-        for memory in self.memory.hippocampus.memories.values():
-            similarity = self.memory.hippocampus._compute_similarity(
-                memory.content, data
-            )
-            if similarity > 0.5:
-                similar_count += 1
-
-        # Novelty = inverse of familiarity
-        novelty = 1.0 / (1.0 + similar_count * 0.3)
-
-        # Check emotional content
-        emotional = 0.0
-        for key, value in data.items():
-            if isinstance(value, (int, float)):
-                emotional += abs(value) * 0.1
-
-        return min(1.0, novelty * 0.6 + emotional * 0.4)
-
-    def _compute_emotional_weight(self, data: dict) -> float:
-        """
-        How emotionally significant is this input?
-        Determines memory encoding strength.
-        """
-        # Simple heuristic: unexpected values are emotional
-        weight = 0.0
-        for key, value in data.items():
-            if isinstance(value, (int, float)):
-                # Extreme values are more emotional
-                weight += abs(value) / 100.0
-            elif isinstance(value, str):
-                # Unknown strings are novel (emotional)
-                weight += 0.1
-
-        return min(1.0, weight)
-
-    def _compute_emotions(self, data: dict) -> list:
-        """
-        Compute emotional tags for input.
-        """
-        tags = []
-
-        # Check for novelty
-        novelty = self._compute_salience(data)
-        if novelty > 0.5:
-            tag = self.emotions.tag_experience(
-                EmotionType.NOVELTY,
-                intensity=novelty,
-                valence=0.3,  # Novelty is slightly positive
-            )
-            tags.append(tag)
-
-        # Check for potential reward/punishment
-        for key, value in data.items():
-            if isinstance(value, (int, float)):
-                if value > 50:
-                    tag = self.emotions.tag_experience(
-                        EmotionType.REWARD,
-                        intensity=value / 100.0,
-                        valence=0.8,
-                    )
-                    tags.append(tag)
-                elif value < -50:
-                    tag = self.emotions.tag_experience(
-                        EmotionType.PAIN,
-                        intensity=abs(value) / 100.0,
-                        valence=-0.8,
-                    )
-                    tags.append(tag)
-
-        return tags
-
-    def _update_neuromodulation(self, data: dict, spikes: list):
-        """
-        Update neuromodulation based on experience.
-        """
-        # Norepinephrine: increase with salience
-        salience = self._compute_salience(data)
-        self.neuromodulation.release(Modulator.NOREPINEPHRINE, salience * 0.3)
-
-        # Dopamine: based on reward prediction error
-        reward = sum(
-            v for v in data.values()
-            if isinstance(v, (int, float)) and v > 0
-        )
-        if reward > 0:
-            self.neuromodulation.compute_reward_prediction_error(reward)
-
-        # Acetylcholine: increase with novelty (LEARN THIS)
-        novelty = self._compute_salience(data)
-        if novelty > 0.5:
-            self.neuromodulation.release(Modulator.ACETYLCHOLINE, 0.3)
-
-        # Apply modulation to network
+        # 3. Plasticity rate follows the chemistry.
         plasticity_rate = self.neuromodulation.get_plasticity_rate()
         for synapse in self.network.synapses.values():
             synapse.plasticity_rate = plasticity_rate
 
-    def _generate_response(self, spikes: list, emotional_tags: list) -> dict:
-        """
-        Generate response based on current brain state.
-        Not token prediction - state-based response.
-        """
-        # Compute response based on:
-        # 1. Network activity pattern
-        # 2. Emotional state
-        # 3. Oscillation state
-        # 4. Attention focus
+        return self._generate_response(spikes, emotional_tags)
 
-        response = {
+    # -- salience / emotion / modulation -----------------------------------
+
+    def _compute_salience(self, data: dict) -> float:
+        similar_count = 0
+        for memory in self.memory.hippocampus.memories.values():
+            if self.memory.hippocampus._compute_similarity(memory.content, data) > 0.5:
+                similar_count += 1
+        novelty = 1.0 / (1.0 + similar_count * 0.3)
+
+        emotional = 0.0
+        for value in data.values():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                emotional += abs(value) * 0.1
+        return min(1.0, novelty * 0.6 + emotional * 0.4)
+
+    def _compute_emotional_weight(self, data: dict) -> float:
+        weight = 0.5  # baseline; most presented things are worth keeping
+        for value in data.values():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                weight += abs(value) / 100.0
+            elif isinstance(value, str):
+                weight += 0.1
+        return min(1.0, weight)
+
+    def _compute_emotions(self, data: dict) -> list:
+        tags = []
+        novelty = self._compute_salience(data)
+        if novelty > 0.5:
+            tags.append(self.emotions.tag_experience(
+                EmotionType.NOVELTY, intensity=novelty, valence=0.3))
+        for value in data.values():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if value > 50:
+                    tags.append(self.emotions.tag_experience(
+                        EmotionType.REWARD, intensity=value / 100.0, valence=0.8))
+                elif value < -50:
+                    tags.append(self.emotions.tag_experience(
+                        EmotionType.PAIN, intensity=abs(value) / 100.0, valence=-0.8))
+        return tags
+
+    def _update_neuromodulation(self, data: dict, spikes: list):
+        salience = self._compute_salience(data)
+        self.neuromodulation.release(Modulator.NOREPINEPHRINE, salience * 0.3)
+
+        reward = sum(v for v in data.values()
+                     if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0)
+        if reward > 0:
+            self.neuromodulation.compute_reward_prediction_error(reward)
+
+        if salience > 0.5:
+            self.neuromodulation.release(Modulator.ACETYLCHOLINE, 0.3)
+
+    def _generate_response(self, spikes: list, emotional_tags: list) -> dict:
+        """Response is a readout of brain state, not a prediction."""
+        return {
             "status": "processed",
-            "network_activity": self.network.network_activity,
+            "network_activity": round(self.network.network_activity, 3),
             "dominant_emotion": self.emotions.get_dominant_emotion().name,
             "oscillation_state": self.oscillations.dominant_wave.name,
             "attention_focus": self.thalamus.current_focus,
@@ -261,40 +226,58 @@ class NIBrain:
             "neuromodulation": self.neuromodulation.get_state(),
         }
 
-        return response
+    # -- thinking / memory API (used by the demo task) ----------------------
 
     def think(self, duration_ms: float = 100.0) -> dict:
-        """
-        Think for a duration.
-        This is internal processing - no external input.
-        Just the brain running its dynamics.
-        """
-        steps = int(duration_ms / 1.0)  # 1ms per step
+        """Think for a duration: internal dynamics, no external input."""
+        steps = int(duration_ms / 1.0)
         all_spikes = []
-
         for _ in range(steps):
-            # Run network dynamics
-            spikes = self.network.step()
-            all_spikes.extend(spikes)
-
-            # Update oscillations
+            all_spikes.extend(self.network.step())
             self.oscillations.update(dt=0.001)
-
-            # Decay neuromodulation
             self.neuromodulation.decay(dt=0.001)
-
-            # Decay emotions
             self.emotions.decay(dt=0.001)
 
-        # Consolidate memories periodically
-        self.memory.consolidate()
+        # Consolidate like a brief sleep (bypasses the hourly timer).
+        self.memory.consolidate(force=True)
 
         return {
             "spikes": len(all_spikes),
-            "activity": self.network.network_activity,
+            "activity": round(self.network.network_activity, 3),
             "oscillations": self.oscillations.dominant_wave.name,
             "emotional_state": self.emotions.get_dominant_emotion().name,
         }
+
+    def recall(self, query: dict, max_results: int = 5) -> list:
+        """Recall episodic memories matching ``query``."""
+        return self.memory.recall(query)
+
+    def learn_sequence(self, items: list) -> dict:
+        """Demo task: perceive a sequence of items, in order.
+
+        Each item is perceived as ``{"item": name, "position": i}`` so
+        the brain encodes what happened and where in the sequence.
+        Returns the list of perceive() results.
+        """
+        results = []
+        for i, item in enumerate(items):
+            results.append(self.perceive({"item": item, "position": i}))
+        return {
+            "items": items,
+            "processed": sum(1 for r in results if r.get("status") == "processed"),
+            "encoded": sum(1 for r in results if r.get("memory_encoded")),
+        }
+
+    def recall_sequence(self, items: list) -> dict:
+        """Check how many sequence items the brain can recall."""
+        found = []
+        for i, item in enumerate(items):
+            query = {"item": item, "position": i}
+            hits = self.recall(query)
+            if any(h.content == query for h in hits):
+                found.append(item)
+        return {"expected": items, "recalled": found,
+                "recall_count": len(found), "total": len(items)}
 
     def get_state(self) -> dict:
         """Get complete brain state."""
