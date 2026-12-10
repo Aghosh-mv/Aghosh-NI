@@ -229,24 +229,90 @@ class NIBrain:
     # -- thinking / memory API (used by the demo task) ----------------------
 
     def think(self, duration_ms: float = 100.0) -> dict:
-        """Think for a duration: internal dynamics, no external input."""
-        steps = int(duration_ms / 1.0)
+        """Think: replay stored episodes through network + pool.
+
+        Not cosmetic. The loop:
+        1. For each episodic memory: re-drive its sensory inputs
+           through the spiking network (spikes are counted, so the
+           returned ``activity`` is measured, not 0.0 by accident).
+        2. Consolidate hippocampus -> neocortex and replay every
+           pool pattern (Hebbian strengthening at half rate).
+        3. Report replay counts, pool stats and measured activity.
+        """
         all_spikes = []
+        # 1. Replay: brief internal dynamics + episode replay.
+        steps = int(max(5, duration_ms / 10.0))
         for _ in range(steps):
             all_spikes.extend(self.network.step())
             self.oscillations.update(dt=0.001)
             self.neuromodulation.decay(dt=0.001)
             self.emotions.decay(dt=0.001)
 
-        # Consolidate like a brief sleep (bypasses the hourly timer).
-        self.memory.consolidate(force=True)
+        replayed_memories = 0
+        replay_spikes = 0
+        for memory in list(self.memory.hippocampus.memories.values()):
+            replayed_memories += 1
+            # Re-present the stored content: drive each stored field
+            # through its input neuron for a few steps.
+            inputs = [(k, self._ensure_input(k), v)
+                      for k, v in memory.content.items()]
+            for _ in range(5):
+                for _key, neuron_id, value in inputs:
+                    self.network.stimulate(neuron_id, self._encode_current(value))
+                replay_spikes += len(self.network.step())
 
+        # 2. Consolidate (hippocampus -> neocortex + pool replay).
+        consolidation = self.memory.consolidate(force=True) or {}
+        pool_stats = consolidation.get("pool", {})
+
+        total_spikes = len(all_spikes) + replay_spikes
+        # Activity is the measured network activity after replay. If
+        # the replay drove spikes, this is > 0; an empty brain with
+        # no spikes honestly reports the (low) activity it has.
         return {
-            "spikes": len(all_spikes),
+            "spikes": total_spikes,
+            "replay_spikes": replay_spikes,
+            "replayed_memories": replayed_memories,
             "activity": round(self.network.network_activity, 3),
             "oscillations": self.oscillations.dominant_wave.name,
             "emotional_state": self.emotions.get_dominant_emotion().name,
+            "consolidated": consolidation.get("hippocampus_consolidated", 0),
+            "transferred_to_neocortex": consolidation.get("transferred_to_neocortex", 0),
+            "pool": pool_stats,
         }
+
+    def sleep(self, cycles: int = 1) -> dict:
+        """Sleep: consolidation cycles with no external input.
+
+        Each cycle runs the same replay + consolidate as think(),
+        without perceiving. Returns aggregated pool/hippocampus
+        stats so callers (and the pool_recall demo) can verify that
+        sleep strengthened something.
+        """
+        self.awake = False
+        stats = {"cycles": cycles, "replayed_memories": 0,
+                 "replay_spikes": 0, "pool": {}}
+        try:
+            for _ in range(cycles):
+                out = self.think(duration_ms=50.0)
+                stats["replayed_memories"] += out.get("replayed_memories", 0)
+                stats["replay_spikes"] += out.get("replay_spikes", 0)
+                stats["pool"] = out.get("pool", {})
+        finally:
+            self.awake = True
+        return stats
+
+    def recall_from_partial(self, cue: dict) -> list:
+        """Recall from a partial cue (pattern completion).
+
+        E.g. cue ``{"item": "beta"}`` completes to the full
+        stored ``{"item": "beta", "position": 1}``.
+        """
+        return self.memory.recall_from_cue(cue)
+
+    # Alias: same partial-cue completion under the shorter name.
+    def recall_from_cue(self, cue: dict) -> list:
+        return self.memory.recall_from_cue(cue)
 
     def recall(self, query: dict, max_results: int = 5) -> list:
         """Recall episodic memories matching ``query``."""

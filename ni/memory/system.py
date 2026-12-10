@@ -32,6 +32,8 @@ from enum import Enum, auto
 from typing import Optional
 import random
 
+from .pool import PoolMemory
+
 
 class MemoryType(Enum):
     EPISODIC = auto()    # What happened (hippocampus)
@@ -407,11 +409,15 @@ class MemorySystem:
     - Working memory (temporary)
     """
 
-    def __init__(self):
+    def __init__(self, pool_size: int = 512, winners_per_field: int = 16):
         self.hippocampus = Hippocampus()
         self.neocortex = Neocortex()
         self.cerebellum = Cerebellum()
         self.working_memory = WorkingMemory()
+        # Pool-associative memory: sparse recurrent pool for
+        # pattern completion (partial cue -> full recall).
+        self.pool = PoolMemory(pool_size=pool_size,
+                               winners_per_field=winners_per_field)
 
         # Consolidation timer
         self.last_consolidation = time.time()
@@ -431,17 +437,49 @@ class MemorySystem:
         )
 
         if memory:
-            # 2. Add to working memory (if not overloaded)
+            # 2. Learn in the associative pool (Hebbian + sparse code)
+            self.pool.store(memory.id, content,
+                            emotional_weight=emotional_weight,
+                            memory_ref=memory)
+
+            # 3. Add to working memory (if not overloaded)
             self.working_memory.add(content)
 
-            # 3. Learn semantic knowledge
+            # 4. Learn semantic knowledge
             self.neocortex.learn_from_episode(memory)
 
         return memory
 
     def recall(self, query: dict, context: dict = None) -> list[Memory]:
-        """Recall memories based on query."""
+        """Recall memories based on query (pool-first).
+
+        Pool-associative recall runs first: a partial cue completes
+        to the full stored pattern. If the pool has nothing above
+        threshold (a stranger, or nothing learned yet), fall back to
+        hippocampal matching so old behaviour is preserved.
+        Returns hippocampus ``Memory`` objects (pool back-refs).
+        """
+        if self.pool.patterns:
+            pool_hits = self.pool.recall(query)
+            memories = [e.memory_ref for e in pool_hits if getattr(e, 'memory_ref', None) is not None]
+            if memories:
+                return memories
         return self.hippocampus.recall(query, context)
+
+    def recall_from_cue(self, cue: dict) -> list[Memory]:
+        """Pattern completion: cue with part, get the whole back.
+
+        ``cue`` may be a strict subset of a stored content dict,
+        e.g. ``{"item": "alpha"}`` for stored
+        ``{"item": "alpha", "position": 0}``. Returns the
+        completed Memory (or empty list) plus exposes the raw
+        overlap via :meth:`pool_complete`.
+        """
+        return self.recall(cue)
+
+    def pool_complete(self, cue: dict):
+        """Return (pool_entry_or_None, overlap_score, completed_set)."""
+        return self.pool.complete(cue)
 
     def learn_procedure(self, name: str, steps: list[dict]):
         """Learn a new procedure."""
@@ -465,11 +503,19 @@ class MemorySystem:
         # Consolidate hippocampal memories
         consolidated = self.hippocampus.consolidate()
 
-        # Transfer to neocortex
+        # Transfer to neocortex (hippocampus -> neocortex consolidation)
         for memory in consolidated:
             self.neocortex.learn_from_episode(memory)
 
+        # Sleep: replay patterns through the associative pool as well.
+        pool_stats = self.pool.consolidate()
+
         self.last_consolidation = now
+        return {
+            "hippocampus_consolidated": len(consolidated),
+            "transferred_to_neocortex": len(consolidated),
+            "pool": pool_stats,
+        }
 
     def get_stats(self) -> dict:
         """Get memory system statistics."""
@@ -479,4 +525,5 @@ class MemorySystem:
             'procedures': len(self.cerebellum.procedures),
             'working_memory_items': len(self.working_memory.items),
             'working_memory_utilization': self.working_memory.utilization,
+            'pool': self.pool.get_stats(),
         }
