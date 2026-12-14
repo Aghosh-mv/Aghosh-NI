@@ -6,7 +6,11 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: on newer images (24.04/26.04)
+    # actions/setup-python has no 3.9 build, so the 3.9 job died
+    # at setup and no tests ever ran. ubuntu-22.04 still offers
+    # 3.9, and the project claims requires-python >=3.9.
+    runs-on: ubuntu-22.04
     strategy:
       matrix:
         python-version: ["3.9", "3.12"]
