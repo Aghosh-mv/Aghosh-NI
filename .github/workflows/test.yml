@@ -23,5 +23,8 @@ jobs:
         run: pip install pytest
       - name: Run tests
         run: python -m pytest -q
-      - name: Run demo
-        run: python examples/first_brain.py
+      - name: Run demos
+        run: |
+          python examples/first_brain.py
+          python examples/pool_recall.py
+          python examples/talkable_brain.py

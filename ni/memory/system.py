@@ -423,13 +423,32 @@ class MemorySystem:
         self.last_consolidation = time.time()
         self.consolidation_interval = 3600  # 1 hour
 
+        # Versioned background consolidation (ni/memory/versioned.py):
+        # every experience is appended to the log immediately, so a
+        # snapshot taken at log length N can later be swapped in with
+        # the tail after N replayed on top -- no turn is lost.
+        # `consolidated_up_to` is the log length covered by the last
+        # applied consolidated snapshot (0 = nothing consolidated yet).
+        self.experience_log = []
+        self.consolidated_up_to = 0
+
     def experience(self, content: dict, emotional_weight: float = 0.5):
         """
         Have an experience. This is how memory formation works:
         1. Amygdala tags it with emotional weight
         2. Hippocampus encodes if weight > threshold
         3. Over time, neocortex learns patterns
+
+        The experience is appended to ``experience_log`` first
+        (immediately, whatever the encoding threshold decides), so
+        versioned snapshots can replay exactly what happened while
+        a background consolidation was running.
         """
+        self.experience_log.append((dict(content), emotional_weight))
+        return self._encode_experience(content, emotional_weight)
+
+    def _encode_experience(self, content: dict, emotional_weight: float = 0.5):
+        """Encode one experience (no logging). Used by tail replay."""
         # 1. Encode in hippocampus
         memory = self.hippocampus.encode(
             content=content,
@@ -526,4 +545,14 @@ class MemorySystem:
             'working_memory_items': len(self.working_memory.items),
             'working_memory_utilization': self.working_memory.utilization,
             'pool': self.pool.get_stats(),
+            'versions': self.memory_versions(),
+        }
+
+    def memory_versions(self) -> dict:
+        """Freshness of the serving memory vs consolidated state."""
+        logged = len(self.experience_log)
+        return {
+            'logged': logged,
+            'consolidated_up_to': self.consolidated_up_to,
+            'pending': logged - self.consolidated_up_to,
         }

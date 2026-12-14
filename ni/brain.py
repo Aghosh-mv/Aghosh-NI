@@ -345,6 +345,43 @@ class NIBrain:
         return {"expected": items, "recalled": found,
                 "recall_count": len(found), "total": len(items)}
 
+    # -- talkable brain (free chat on top of recall) ---------------------
+    # Thin delegations to ni.conversation.TalkableBrain wrapping this
+    # same brain, cached so RNG / consolidator state persists across
+    # turns. See ni/conversation.py for the honest design + limits.
+
+    def _talkable(self):
+        adapter = getattr(self, "_talkable_adapter", None)
+        if adapter is None:
+            from .conversation import TalkableBrain
+            adapter = TalkableBrain(brain=self)
+            self._talkable_adapter = adapter
+        return adapter
+
+    def hear(self, text: str, speaker: str = "user") -> dict:
+        """Hear free text (full brain loop + per-word recall links)."""
+        return self._talkable().hear(text, speaker=speaker)
+
+    def respond(self, text: str, speaker: str = "user") -> dict:
+        """One chat turn: recall from memory, talk back freely."""
+        return self._talkable().respond(text, speaker=speaker)
+
+    def chat(self, text: str, speaker: str = "user") -> dict:
+        """Alias for respond(): talk to the brain, it talks back."""
+        return self.respond(text, speaker=speaker)
+
+    def say(self) -> str:
+        """Volunteer an utterance from memory ("" if nothing heard)."""
+        return self._talkable().say()
+
+    def start_background_consolidation(self) -> dict:
+        """Consolidate a memory snapshot in the background.
+
+        The consolidated copy swaps in between turns; chat never
+        waits on it and no turn is lost. See ni/memory/versioned.py.
+        """
+        return self._talkable().start_background_consolidation()
+
     def get_state(self) -> dict:
         """Get complete brain state."""
         return {

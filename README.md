@@ -29,3 +29,32 @@ natural-intelligence/
 3. **Implement** - Build those mechanisms in code
 4. **Validate** - Test against actual brain data
 5. **Extend** - Use insights to build NEW capabilities
+
+## Talkable brain (free chat on memory)
+
+The current goal is a working brain simulation you can talk to — a
+brain engine for the new chatbot method, not a human build:
+
+```python
+from ni import NIBrain
+
+brain = NIBrain(name="my_brain")
+brain.hear("i like rainroot games")          # teach (full brain loop)
+reply = brain.chat("what about rainroot?")   # {"mode": "recall", ...}
+print(reply["text"])                          # "i like rainroot games"
+print(brain.say())                            # volunteers from memory
+```
+
+One word cues the whole remembered utterance (pool pattern
+completion over per-word token links). A stranger word never fakes a
+recall, and an empty brain stays silent. Replies are whole
+remembered utterances selected by recall / weighted memory — there
+is no grammar generation or novel-sentence composition yet.
+
+Chat stays responsive during consolidation
+(`ni/memory/versioned.py`): every experience is appended to the log
+immediately, a background thread consolidates a *snapshot copy*, and
+the consolidated copy is swapped in only between turns, with the
+tail logged in the meantime replayed on top — no turn is lost.
+`memory.memory_versions()` reports `logged` / `consolidated_up_to` /
+`pending`. Run it: `python examples/talkable_brain.py`.
