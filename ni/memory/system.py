@@ -409,15 +409,22 @@ class MemorySystem:
     - Working memory (temporary)
     """
 
-    def __init__(self, pool_size: int = 512, winners_per_field: int = 16):
+    def __init__(self, pool_size: int = 512, winners_per_field: int = 16,
+                 network=None):
         self.hippocampus = Hippocampus()
         self.neocortex = Neocortex()
         self.cerebellum = Cerebellum()
         self.working_memory = WorkingMemory()
         # Pool-associative memory: sparse recurrent pool for
-        # pattern completion (partial cue -> full recall).
+        # pattern completion (partial cue -> full recall). With
+        # ``network`` given, the pool units are neurons in that
+        # shared spiking network (the unified substrate); otherwise
+        # the pool owns its network. Either way ``self.network`` is
+        # the pool's network, so swapping the pool (versioned
+        # snapshots) swaps the substrate with it.
         self.pool = PoolMemory(pool_size=pool_size,
-                               winners_per_field=winners_per_field)
+                               winners_per_field=winners_per_field,
+                               network=network)
 
         # Consolidation timer
         self.last_consolidation = time.time()
@@ -431,6 +438,15 @@ class MemorySystem:
         # applied consolidated snapshot (0 = nothing consolidated yet).
         self.experience_log = []
         self.consolidated_up_to = 0
+
+    @property
+    def network(self):
+        """The shared spiking network the pool lives in."""
+        return self.pool.network
+
+    @network.setter
+    def network(self, value):
+        self.pool.network = value
 
     def experience(self, content: dict, emotional_weight: float = 0.5):
         """

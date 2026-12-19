@@ -17,9 +17,14 @@ class TestBrain(unittest.TestCase):
     def test_brain_has_recurrent_synapses(self):
         b = NIBrain()
         self.assertGreater(b.network.synapse_count, 32)
-        self.assertEqual(b.network.neuron_count, 32)  # hidden pool; inputs are added lazily
+        # Unified substrate: the 32-neuron hidden core and the
+        # 512 pool units are neurons in ONE shared network from
+        # construction (previously the pool was a separate abstract
+        # weight matrix and this count was exactly 32).
+        self.assertEqual(b.network.neuron_count, 32 + b.memory.pool.pool_size)
+        self.assertIs(b.network, b.memory.pool.network)
         b.perceive({"item": "x", "position": 0})
-        self.assertGreater(b.network.neuron_count, 32)  # sensory inputs wired in
+        self.assertGreater(b.network.neuron_count, 32 + b.memory.pool.pool_size)  # sensory inputs wired in
 
     def test_perceive_processes_and_encodes(self):
         b = NIBrain()

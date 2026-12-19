@@ -61,6 +61,18 @@ class MemorySnapshot:
     stats: Optional[dict] = field(default=None)
     error: Optional[str] = field(default=None)
 
+    @property
+    def network(self):
+        """The snapshot's unified spiking network.
+
+        The pool's network is deep-copied along with the pool in
+        ``make_snapshot`` (pool units are neurons there and
+        pool weights are its synapses), so consolidating a snapshot
+        replays through a private copy of the substrate and never
+        touches the live network.
+        """
+        return self.pool.network
+
 
 def make_snapshot(memory_system) -> MemorySnapshot:
     """Deep-copy the live memory state at the current log length."""
@@ -131,6 +143,12 @@ def apply_snapshot(memory_system, snapshot: MemorySnapshot) -> dict:
         "base_version": snapshot.log_len,
         "replayed_tail": len(tail),
         "versions": memory_system.memory_versions(),
+        # After the swap the serving memory's pool -- and hence the
+        # brain's network, which delegates to it -- is the snapshot's
+        # unified substrate (same neurons/synapses the consolidation
+        # replayed through), plus the tail re-encoded on top.
+        "network_neurons": memory_system.network.neuron_count,
+        "network_synapses": memory_system.network.synapse_count,
     }
 
 
