@@ -117,3 +117,21 @@ tail logged in the meantime replayed on top — no turn is lost.
 recombination: `python examples/composed_brain.py`. Sequence
 prediction: `python examples/prediction_brain.py`. Stepwise generation:
 `python examples/generated_brain.py`.
+
+Measured at larger sizes (recorded on the 1-CPU development machine;
+machine-dependent, order-of-magnitude only): correctness held at
+every probed size -- after a background swap, first/mid/last memories
+and tail experiences logged during consolidation are recallable,
+versions reconcile, strangers cue nothing, sleep and background
+consolidation produce identical replay counts, and a failing
+consolidation drops its snapshot and leaves chat serving. Cost grows
+faster than memory size: consolidating a snapshot took ~3s at 10
+patterns, ~25s at 25 and ~122s at 50 (unified synapses 24,700 /
+48,612 / 80,726), the snapshot deepcopy itself 0.7s / 1.9s / 5.3s
+(taken synchronously when background consolidation is requested),
+and swapping in with 5 tail experiences to replay 2.0s / 7.3s /
+16.2s. Each pattern drives the one shared unified network, and on a
+single CPU the background thread shares the GIL, so turns during a
+large consolidation stay correct but slow. Bounded benchmark:
+`python examples/background_load.py`; invariant tests:
+`tests/test_background_load.py`.
