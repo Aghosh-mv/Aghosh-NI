@@ -433,11 +433,20 @@ class NIBrain:
         return adapter
 
     def hear(self, text: str, speaker: str = "user") -> dict:
-        """Hear free text (full brain loop + per-word recall links)."""
+        """Hear free text (full brain loop + per-word recall links).
+
+        Taught utterances are the eligible fragment sources for
+        compose()/predict_next()/generate().
+        """
         return self._talkable().hear(text, speaker=speaker)
 
     def respond(self, text: str, speaker: str = "user") -> dict:
-        """One chat turn: recall from memory, talk back freely."""
+        """One chat turn: recall from memory, talk back freely.
+
+        Incoming turns are remembered (recall/sleep/background/
+        novelty) but flagged out as fragment sources; teach lines
+        with hear() for compose()/predict_next()/generate().
+        """
         return self._talkable().respond(text, speaker=speaker)
 
     def chat(self, text: str, speaker: str = "user") -> dict:
@@ -449,7 +458,7 @@ class NIBrain:
         return self._talkable().say()
 
     def compose(self, cue_token=None) -> dict:
-        """Recompose a novel utterance from learned fragments.
+        """Recompose a novel utterance from hear()-taught fragments.
 
         Pure with respect to memory storage (validating a candidate
         drives the unified pool through both gates -- bag
@@ -466,7 +475,7 @@ class NIBrain:
         return self._talkable().say_composed(cue_token=cue_token)
 
     def predict_next(self, prefix=None, max_candidates: int = 4) -> dict:
-        """Predict the next token after a heard prefix, in order.
+        """Predict the next token after a hear()-taught prefix, in order.
 
         Pure with respect to memory storage (sequential validation
         drives the unified pool -- spike/drive counters move as
@@ -479,6 +488,9 @@ class NIBrain:
 
     def generate(self, start_token=None, max_tokens: int = 12) -> dict:
         """Generate a whole line token by token from a start token.
+
+        Starts/transitions come from hear()-taught eligible sources
+        only; respond() turns are not fragment sources.
 
         Pure with respect to memory storage (each step's
         ``predict_next`` sequential validation drives the unified
