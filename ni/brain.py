@@ -452,8 +452,10 @@ class NIBrain:
         """Recompose a novel utterance from learned fragments.
 
         Pure with respect to memory storage (validating a candidate
-        drives the unified pool -- spike/drive counters move as
-        evidence in ``result["substrate"]``); see
+        drives the unified pool through both gates -- bag
+        completion, then sequential in-order validation --
+        spike/drive counters move as evidence in
+        ``result["substrate"]``); see
         ``TalkableBrain.compose`` for the honest operational
         definition and limits.
         """

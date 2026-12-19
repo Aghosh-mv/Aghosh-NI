@@ -16,9 +16,12 @@ What this shows:
      to memory storage: stores nothing), with provenance -- which
      heard lines attest it. Each bounded candidate is driven
      through the unified pool (the brain's one spiking network)
-     and must validate by pool completion; the substrate evidence
-     (spikes, completed units, per-token overlaps) is in the
-     result. A cue token ("telescope" / "compass") is honoured.
+     and must pass BOTH gates in order: bag pool completion,
+     then sequential in-order validation (every step at
+     threshold); the first candidate passing both wins and the
+     substrate evidence (spikes, completed units, per-token
+     overlaps, per-candidate verdicts) is in the result. A cue
+     token ("telescope" / "compass") is honoured.
   4. Sleep consolidation changes nothing: the same novel line
      composes afterwards, and one-word whole recall still works.
   5. ``say_composed()`` speaks a novel line and stores it as the
@@ -60,8 +63,13 @@ def show(label, result):
         c = result["composed"]
         print(f"   composed from {c['sources']!r} cues={c['cue_tokens']!r}")
         sub = c.get("substrate") or {}
+        seq = sub.get("sequential") or {}
         print(f"   substrate: validated={sub.get('validated')} "
+              f"bag_validated={sub.get('bag_validated')} "
+              f"sequential_validated={seq.get('validated')} "
               f"drive_spikes={sub.get('drive_spikes')} "
+              f"total_drive_spikes={sub.get('total_drive_spikes')} "
+              f"candidates_tried={sub.get('candidates_tried')} "
               f"completed_units={sub.get('completed_units')} "
               f"token_overlaps={sub.get('token_overlaps')!r}")
 
@@ -107,6 +115,12 @@ def main():
     assert c["text"] == TEL_NORTH and c["novel"]
     assert sub["validated"] and sub["drive_spikes"] > 0
     assert seq["validated"] and seq["drive_spikes"] > 0
+    assert sub["bag_validated"] and sub["validated"]
+    assert sub["total_drive_spikes"] == (sub["drive_spikes"]
+                                         + seq["drive_spikes"])
+    assert (tb.memory.pool.drive_spikes_total - drives_before
+            == sub["total_drive_spikes"])
+    assert [len(r["tokens"]) for r in sub["candidate_evidence"]] == [4]
     assert [s["token"] for s in seq["steps"]] == c["tokens"]
     assert tb.memory.pool.drive_spikes_total > drives_before
     assert pool_neuron_spikes() > pool_spikes_before
@@ -162,9 +176,9 @@ def main():
 
     print(f"\nfinal versions: {tb.memory.memory_versions()}")
     print("OK: composed brain -- novel sentences recombined from learned "
-          "fragments with provenance, substrate-validated through the unified "
-          "pool, whole recall and stranger rejection unchanged, composition "
-          "surviving sleep.")
+          "fragments with provenance, passing both bag and sequential "
+          "gates on the unified pool, whole recall and stranger "
+          "rejection unchanged, composition surviving sleep.")
 
 
 if __name__ == "__main__":

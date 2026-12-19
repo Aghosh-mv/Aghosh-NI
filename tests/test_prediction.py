@@ -26,9 +26,10 @@ What is being proved, against the live brain:
   rule composition uses) all yield ``no_prediction``; empty or
   missing prefixes and bad bounds raise ``ValueError``; a list
   prefix of one-token items works;
-- ``compose()`` keeps its proven choices (bag-of-tokens pool
-  gate, first validated wins) and the chosen candidate now also
-  carries sequential in-order evidence;
+- ``compose()`` keeps its proven choices and now selects by
+  BOTH gates (bag-of-tokens pool completion, then sequential
+  in-order validation; first passing both wins) -- the proven
+  lines pass both, so the choices are unchanged;
 - regressions: single-cue whole recall, stranger rejection,
   sleep and background-swap persistence, repeated token only
   when attested, and the same surface through ``NIBrain``.

@@ -4,7 +4,7 @@ from ni.brain import NIBrain, stable_encode
 
 class TestBrain(unittest.TestCase):
     def test_package_version(self):
-        self.assertEqual(ni.__version__, "0.6.0")
+        self.assertEqual(ni.__version__, "0.7.0")
 
     def test_stable_encode_deterministic(self):
         self.assertEqual(stable_encode("alpha"), stable_encode("alpha"))

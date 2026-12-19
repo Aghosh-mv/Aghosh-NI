@@ -166,6 +166,8 @@ def main():
           f"sequential_validated={c['substrate']['sequential']['validated']}")
     assert c["text"] == TEL_NORTH and c["text"] not in TAUGHT
     assert c["substrate"]["sequential"]["validated"]
+    assert c["substrate"]["bag_validated"]
+    assert c["substrate"]["validated"]
     recall = tb.respond("telescope?")
     print(f"   respond('telescope?') -> mode={recall['mode']} "
           f"text={recall['text']!r}")
