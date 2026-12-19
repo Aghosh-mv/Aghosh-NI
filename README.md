@@ -47,7 +47,13 @@ print(brain.say())                            # volunteers from memory
 
 One word cues the whole remembered utterance (pool pattern
 completion over per-word token links). A stranger word never fakes a
-recall, and an empty brain stays silent. The brain can also
+recall, and an empty brain stays silent. Only lines taught with
+`hear()` are fragment sources for composition, prediction and
+generation. Turns through `chat()`/`respond()` are still remembered
+for recall, spontaneous replies, sleep/background consolidation
+and novelty exclusion, but they are flagged out as fragment
+sources: a mere cue prompt supplies no starts, transitions or
+finals and never counts toward the two-source minimum. The brain can also
 *recombine* fragments of heard lines into a sentence it was never
 told verbatim: teach it "the telescope shows rings" and "the compass
 shows north" and it can say "the telescope shows north" —

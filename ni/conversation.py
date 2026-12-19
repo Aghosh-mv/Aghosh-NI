@@ -12,7 +12,9 @@ How the talkable layer works, honestly:
   memory). Each word also gets a token-link memory
   ``{"speaker": ..., "token": word, "text": utterance}``, so a single
   word later is a ~33% partial cue for the whole utterance -- exactly
-  the pattern-completion case the pool was built for.
+  the pattern-completion case the pool was built for. Utterances
+  stored this way are the eligible taught fragment sources for
+  ``compose``/``predict_next``/``generate``.
 - ``respond(text)``: recall runs *before* the new utterance is stored
   (so the brain does not just echo you). It cues the pool with each
   word of your text and completes to a previously heard utterance.
@@ -20,7 +22,15 @@ How the talkable layer works, honestly:
   least two different heard lines, it instead recomposes a novel
   line from their fragments (``mode="composed"``, provenance in
   ``result["composed"]``), computed before your turn is stored so
-  the prompt cannot pollute the fragments. If a word completes,
+  the prompt cannot pollute the fragments. The incoming turn is
+  then stored as a remembered conversation turn: its main
+  ``kind="chat"`` memory carries ``"fragment_source": False``, so
+  it remains available for recall, spontaneous selection,
+  experience logging, sleep/background replay and novelty
+  exclusion, but never supplies fragment starts, transitions or
+  finals and never counts toward the at-least-two-sources rule.
+  Only the main memory is flagged; its per-word token links are
+  unchanged, so one-word recall of the turn behaves as before. If a word completes,
   the brain replies with that utterance (``mode="recall"``). If
   nothing completes -- a stranger word -- it
   says something else it remembers (``mode="spontaneous"``), or stays
@@ -32,9 +42,11 @@ How the talkable layer works, honestly:
   from living memory, not a scripted answer table.
 
 - ``compose(cue_token=None)`` / ``say_composed(cue_token=None)``:
-  fragment composition. The composer reads the distinct user-spoken
-  chat utterances already in hippocampal memory (the same texts the
-  per-word token links point at), tokenizes them with the same
+  fragment composition. The composer reads the distinct
+  hear()-taught user-spoken chat utterances already in hippocampal
+  memory (the same texts the per-word token links point at;
+  respond() turns live in the same memory but are flagged out as
+  fragment sources), tokenizes them with the same
   ``tokenize``, and searches the attested token-to-token transitions
   for the shortest sequence that (1) starts at a learned
   utterance-start token, (2) follows only transitions some heard
@@ -51,9 +63,10 @@ How the talkable layer works, honestly:
 - ``predict_next(prefix)``: sequence-aware next-token prediction.
   Given a heard token prefix (one or more tokens, in order), it
   finds only transitions attested *immediately after that exact
-  prefix* in user-spoken source utterances (same source rules as
-  composition: at least two sources overall, the brain's own lines
-  excluded), drives the prefix tokens and each bounded candidate
+  prefix* in hear()-taught eligible source utterances (same source
+  rules as composition: at least two sources overall, respond()
+  turns and the brain's own lines excluded), drives the prefix
+  tokens and each bounded candidate
   sequentially in order through the one unified pool, and returns
   the first candidate whose every sequential step validates, with
   per-step substrate evidence. Unknown prefixes, end-of-line,
@@ -188,14 +201,28 @@ class TalkableBrain:
 
     # -- hearing ------------------------------------------------------------
 
-    def hear(self, text: str, speaker: str = "user") -> dict:
+    def hear(self, text: str, speaker: str = "user",
+             _fragment_source: bool = True) -> dict:
         """Hear free text: full brain loop for the utterance, plus a
-        token-link memory per word so one word can cue the whole."""
+        token-link memory per word so one word can cue the whole.
+
+        Public ``hear()`` is teaching: the stored main utterance is
+        an eligible fragment source for ``compose`` /
+        ``predict_next`` / ``generate``. ``_fragment_source`` is
+        private plumbing for ``respond``: with ``False`` only the
+        main ``kind="chat"`` memory is flagged
+        ``"fragment_source": False`` (remembered for recall,
+        experience logging, sleep/background replay and novelty,
+        but excluded by ``_composition_sources``); the token-link
+        memories are unchanged either way.
+        """
         text = str(text).strip()
         if not text:
             return {"status": "empty", "text": text, "speaker": speaker,
                     "tokens": []}
         main = {"speaker": speaker, "kind": "chat", "text": text}
+        if not _fragment_source:
+            main["fragment_source"] = False
         perceived = self.brain.perceive(main)
         if perceived.get("status") != "processed":
             # Attention gated it out of the loop; chat still stores it,
@@ -276,17 +303,27 @@ class TalkableBrain:
     # composition honestly returns nothing.
 
     def _composition_sources(self) -> list:
-        """Distinct user-spoken chat utterances, in heard order.
+        """Distinct hear()-taught user-spoken chat utterances, in
+        heard order.
 
-        Returns ``[(text, tokens_tuple), ...]``. The brain's own
-        utterances (``speaker == self.name``) are excluded so a line
-        it once composed/said cannot become evidence for composing
-        again; duplicate texts collapse to their first hearing.
+        Returns ``[(text, tokens_tuple), ...]``. Incoming
+        ``respond()`` turns carry ``"fragment_source": False`` on
+        their main memory and are skipped here (before dedupe, so
+        the same text taught later via ``hear()`` can still become
+        a source): they supply no starts, transitions or finals
+        and do not count toward the at-least-two-sources rule.
+        Memories without the flag (older or directly experienced
+        lines) remain eligible. The brain's own utterances
+        (``speaker == self.name``) are excluded so a line it once
+        composed/said cannot become evidence for composing again;
+        duplicate texts collapse to their first hearing.
         """
         sources = []
         seen = set()
         for m in self.memory.hippocampus.memories.values():
             if m.content.get("kind") != "chat":
+                continue
+            if m.content.get("fragment_source") is False:
                 continue
             if m.content.get("speaker") == self.name:
                 continue
@@ -301,7 +338,12 @@ class TalkableBrain:
         return sources
 
     def _stored_chat_texts(self) -> list:
-        """Every stored chat text, any speaker (novelty exclusion)."""
+        """Every stored chat text, any speaker (novelty exclusion).
+
+        Deliberately inclusive: respond() turns flagged
+        ``fragment_source=False`` are still stored chat texts, so a
+        candidate equal to a stored prompt never reports novel.
+        """
         return [m.content["text"] for m in self._chat_memories()]
 
     def _empty_substrate_evidence(self) -> dict:
@@ -640,6 +682,12 @@ class TalkableBrain:
     def compose(self, cue_token=None) -> dict:
         """Recompose a novel utterance from learned fragments.
 
+        Sources are the eligible hear()-taught utterances only
+        (see ``_composition_sources``): respond() turns are stored
+        and included in novelty checks, but flagged out here --
+        they supply no fragments and do not count toward the
+        two-source minimum.
+
         Pure with respect to memory storage: stores nothing and
         changes no memory versions or stored texts, and the chosen
         line is deterministic. Validating a candidate does drive
@@ -711,10 +759,11 @@ class TalkableBrain:
         ``max_candidates`` below 1.
 
         Candidates are only tokens attested *immediately after that
-        exact contiguous prefix* in user-spoken source utterances
-        (the same sources ``compose`` uses: distinct ``kind="chat"``
-        lines, the brain's own speech excluded, at least two source
-        lines overall must exist). A token heard elsewhere but never
+        exact contiguous prefix* in hear()-taught eligible source
+        utterances (the same sources ``compose`` uses: distinct
+        ``kind="chat"`` lines not flagged ``fragment_source=False``,
+        respond() turns and the brain's own speech excluded, at
+        least two source lines overall must exist). A token heard elsewhere but never
         after this prefix is never a candidate -- order is the
         constraint. Candidates are taken in first-seen order across
         sources, bounded by ``max_candidates`` (default 4), and each
@@ -868,9 +917,11 @@ class TalkableBrain:
         """Generate a whole line token by token from a start token.
 
         Starts at an attested source-start token (first token of
-        a user-spoken source utterance; same ``_composition_sources``
-        rules as ``compose``/``predict_next``: at least two distinct
-        sources, the brain's own lines excluded). ``start_token``,
+        a hear()-taught eligible source utterance; same
+        ``_composition_sources`` rules as
+        ``compose``/``predict_next``: at least two distinct
+        eligible sources, respond() turns and the brain's own
+        lines excluded). ``start_token``,
         when given, must be exactly one token and an attested
         start; the default is the first attested start in
         first-seen order. Empty/multi-token starts and bad
@@ -1022,23 +1073,29 @@ class TalkableBrain:
         Order matters: a finished background consolidation is swapped
         in first (between turns), the multi-source composition
         check and recall both run against *previous* memories,
-        then your utterance is stored, then the reply -- composed
-        from fragments, recalled whole, or spontaneously chosen --
-        is spoken and stored as the brain's own utterance.
+        then your utterance is stored as a remembered conversation
+        turn flagged ``fragment_source=False`` (recall, sleep,
+        background replay and novelty keep it; the fragment-source
+        APIs exclude it -- teach lines with ``hear()`` for those),
+        then the reply -- composed from fragments, recalled whole,
+        or spontaneously chosen -- is spoken and stored as the
+        brain's own utterance.
         """
         swap = self._between_turns()
         heard_text = str(text).strip()
         input_tokens = tokenize(heard_text)
         # Composition is computed before this turn is heard, so the
-        # prompt itself can never become a fragment source or make
-        # its own recombination look "novel".
+        # prompt itself cannot make its own recombination look
+        # "novel"; the _fragment_source=False below also keeps it
+        # out of every later fragment source.
         composed = (self._multi_source_composition(input_tokens)
                     if heard_text else None)
         hit, cue_token = (None, None)
         if composed is None:
             hit, cue_token = self._recall_by_tokens(input_tokens)
         if heard_text:
-            self.hear(heard_text, speaker=speaker)
+            self.hear(heard_text, speaker=speaker,
+                      _fragment_source=False)
         self.turn_count += 1
 
         recalled = None
