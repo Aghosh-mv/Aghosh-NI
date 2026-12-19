@@ -48,6 +48,21 @@ How the talkable layer works, honestly:
   speaks the result and hears it as the brain's own speech, or
   returns "" when nothing composes.
 
+- ``predict_next(prefix)``: sequence-aware next-token prediction.
+  Given a heard token prefix (one or more tokens, in order), it
+  finds only transitions attested *immediately after that exact
+  prefix* in user-spoken source utterances (same source rules as
+  composition: at least two sources overall, the brain's own lines
+  excluded), drives the prefix tokens and each bounded candidate
+  sequentially in order through the one unified pool, and returns
+  the first candidate whose every sequential step validates, with
+  per-step substrate evidence. Unknown prefixes, end-of-line,
+  too-few-sources, or no validated candidate honestly yield
+  ``mode="no_prediction"`` -- never a guessed token. A predicted
+  token may repeat a prefix token only when that repeat is attested
+  after the prefix. Pure with respect to memory storage, like
+  ``compose`` (spike/drive counters move as evidence).
+
 Honest boundary: this is fragment recombination over attested local
 transitions, not grammar or semantics. It needs a shared bridge
 token between source utterances (disjoint lines cannot recompose),
@@ -61,7 +76,14 @@ stored token-link pattern at the pool's completion threshold
 storage does not). The first validated candidate in search order
 wins, so previously proven choices are preserved when they
 validate, and thresholds/bridges are whatever the heard lines
-happen to share. Composed lines the brain says itself
+happen to share. The chosen compose candidate also carries
+sequential, in-order drive evidence in
+``result["substrate"]["sequential"]`` (evidence only; selection is
+unchanged). ``predict_next`` likewise drives its prefix and
+candidates in order, but pool codes are still per-token patterns:
+attested transitions supply which token may follow the prefix,
+sequential drive proves each step fired and completed in order --
+neither is grammar or semantics. Composed lines the brain says itself
 are stored as its own speech and are excluded as future composition
 sources, and a stored composed line is never re-offered as novel.
 A talkable memory-brain that can recombine what it heard, not a
@@ -260,6 +282,7 @@ class TalkableBrain:
             "mean_token_overlap": 0.0,
             "threshold": self.memory.pool.completion_threshold,
             "candidates_tried": 0,
+            "sequential": self._empty_sequential_evidence(),
         }
 
     def _substrate_evidence(self, candidate_tokens) -> dict:
@@ -309,6 +332,73 @@ class TalkableBrain:
             "token_overlaps": token_overlaps,
             "min_token_overlap": min(values) if values else 0.0,
             "mean_token_overlap": (sum(values) / len(values)) if values else 0.0,
+            "threshold": threshold,
+            "candidates_tried": 1,
+            "sequential": self._empty_sequential_evidence(),
+        }
+
+    def _empty_sequential_evidence(self) -> dict:
+        """Sequential evidence for an attempt that drove nothing in order."""
+        return {
+            "validated": False,
+            "steps": [],
+            "drive_spikes": 0,
+            "threshold": self.memory.pool.completion_threshold,
+            "candidates_tried": 0,
+        }
+
+    def _best_token_overlap(self, token, completed) -> float:
+        """Best stored token-link pattern overlap for one token."""
+        best = 0.0
+        for entry in self.memory.pool.entries.values():
+            if entry.content.get("token") != token or not entry.pattern:
+                continue
+            overlap = len(completed & set(entry.pattern)) / len(entry.pattern)
+            if overlap > best:
+                best = overlap
+        return round(best, 6)
+
+    def _sequential_substrate_evidence(self, tokens) -> dict:
+        """Drive tokens one at a time, in order, through the unified pool.
+
+        Each step drives that token's pool code (``{"token": tok}``)
+        through ``memory.pool.network`` (== ``brain.network``) via
+        ``drive_and_complete`` and records the spikes plus the best
+        stored-pattern overlap at that step; a step validates at the
+        pool completion threshold, and the sequence validates only
+        when every step does. This stores nothing.
+
+        Honest limit: pool token patterns are still per-token codes,
+        so the order constraint itself comes from the caller checking
+        attested transitions between consecutive tokens -- sequential
+        drive proves the tokens fired and completed in the given
+        order and exposes that evidence; it does not make the pool
+        judge grammar or semantics.
+        """
+        pool = self.memory.pool
+        threshold = pool.completion_threshold
+        steps = []
+        total_spikes = 0
+        for position, tok in enumerate(tokens):
+            cue_units = set(pool.encode({"token": tok}))
+            driven = pool.drive_and_complete(cue_units)
+            overlap = self._best_token_overlap(tok, driven["completed"])
+            steps.append({
+                "position": position,
+                "token": tok,
+                "drive_spikes": driven["drive_spikes"],
+                "spiked_units": driven["spiked_units"],
+                "cue_units": driven["cue_units"],
+                "completed_units": driven["completed_units"],
+                "overlap": overlap,
+                "validated": overlap >= threshold,
+            })
+            total_spikes += driven["drive_spikes"]
+        return {
+            "validated": bool(steps) and all(
+                step["validated"] for step in steps),
+            "steps": steps,
+            "drive_spikes": total_spikes,
             "threshold": threshold,
             "candidates_tried": 1,
         }
@@ -412,6 +502,9 @@ class TalkableBrain:
             evidence["candidates_tried"] = tried
             last_evidence = evidence
             if evidence["validated"]:
+                evidence["sequential"] = (
+                    self._sequential_substrate_evidence(
+                        candidate["tokens"]))
                 candidate["substrate"] = evidence
                 return candidate
         return {"tokens": (), "source_indexes": [],
@@ -522,6 +615,169 @@ class TalkableBrain:
             return ""
         self.hear(result["text"], speaker=self.name)
         return result["text"]
+
+    def predict_next(self, prefix=None, max_candidates: int = 4) -> dict:
+        """Predict what token comes next after a heard prefix, in order.
+
+        ``prefix`` may be a string (tokenized with ``tokenize``; may
+        hold several tokens -- unlike the one-token ``compose`` cue)
+        or a list/tuple whose every item is exactly one token. An
+        empty or missing prefix raises ``ValueError``, as does a
+        ``max_candidates`` below 1.
+
+        Candidates are only tokens attested *immediately after that
+        exact contiguous prefix* in user-spoken source utterances
+        (the same sources ``compose`` uses: distinct ``kind="chat"``
+        lines, the brain's own speech excluded, at least two source
+        lines overall must exist). A token heard elsewhere but never
+        after this prefix is never a candidate -- order is the
+        constraint. Candidates are taken in first-seen order across
+        sources, bounded by ``max_candidates`` (default 4), and each
+        is driven sequentially -- prefix tokens then the candidate,
+        one token at a time in order -- through the one unified
+        pool substrate (``memory.pool.network`` == ``brain.network``
+        via ``drive_and_complete``). The first candidate in that
+        order whose every sequential step validates at the pool
+        completion threshold is returned; every bounded candidate is
+        evaluated so its sequential evidence is exposed in
+        ``result["candidates"][*]["substrate"]``.
+
+        Pure with respect to memory storage: stores nothing, memory
+        versions and stored texts are unchanged; spike/drive
+        counters move as the evidence that the pool actually fired
+        in order (see each step in ``result["substrate"]["steps"]``).
+
+        Honest ``no_prediction`` reasons: ``too_few_sources`` (fewer
+        than two source lines, same rule as composition),
+        ``unknown_prefix`` (prefix never heard contiguously),
+        ``end_of_line`` (prefix only ever ends an utterance), and
+        ``no_substrate_validated_candidate``. ``novel`` is always
+        False: a prediction is an attested heard continuation, never
+        a stored-verbatim claim and never semantics. A predicted
+        token may repeat a prefix token only when that repeat is
+        attested after the prefix -- no general repeated-word
+        grammar is claimed. Pool codes remain per-token patterns, so
+        sequential drive proves the steps fired in order; the order
+        constraint comes from attested transitions.
+        """
+        if (not isinstance(max_candidates, int)
+                or isinstance(max_candidates, bool)
+                or max_candidates < 1):
+            raise ValueError(
+                "max_candidates must be a positive integer, got %r"
+                % (max_candidates,))
+        if prefix is None:
+            raise ValueError("prefix is required for predict_next")
+        if isinstance(prefix, (list, tuple)):
+            tokens = []
+            for item in prefix:
+                item_tokens = tokenize(str(item))
+                if len(item_tokens) != 1:
+                    raise ValueError(
+                        "each prefix item must be exactly one token, "
+                        "got %r" % (item,))
+                tokens.append(item_tokens[0])
+        else:
+            tokens = tokenize(str(prefix))
+        if not tokens:
+            raise ValueError("prefix must contain at least one token")
+        sources = self._composition_sources()
+        prefix_text = " ".join(tokens)
+        prefix_tuple = tuple(tokens)
+
+        def _no(reason, candidates=None, substrate=None, tried=0,
+                attested=False, prefix_indexes=()):
+            return {
+                "text": "",
+                "token": "",
+                "next_token": "",
+                "mode": "no_prediction",
+                "reason": reason,
+                "prefix": prefix_text,
+                "prefix_tokens": list(tokens),
+                "completion": prefix_text,
+                "sources": [],
+                "source_indexes": [],
+                "prefix_sources": [sources[i][0]
+                                   for i in prefix_indexes],
+                "prefix_source_indexes": list(prefix_indexes),
+                "candidates": candidates or [],
+                "candidates_tried": tried,
+                "substrate": (substrate
+                              or self._empty_sequential_evidence()),
+                "attested": attested,
+                "novel": False,
+            }
+
+        if len(sources) < 2:
+            return _no("too_few_sources")
+        prefix_indexes = []
+        cand_map = {}
+        cand_order = []
+        for idx, (_text, toks) in enumerate(sources):
+            for pos in range(len(toks) - len(prefix_tuple) + 1):
+                if toks[pos:pos + len(prefix_tuple)] != prefix_tuple:
+                    continue
+                if idx not in prefix_indexes:
+                    prefix_indexes.append(idx)
+                nxt_pos = pos + len(prefix_tuple)
+                if nxt_pos < len(toks):
+                    nxt = toks[nxt_pos]
+                    if nxt not in cand_map:
+                        cand_map[nxt] = []
+                        cand_order.append(nxt)
+                    if idx not in cand_map[nxt]:
+                        cand_map[nxt].append(idx)
+        if not prefix_indexes:
+            return _no("unknown_prefix")
+        if not cand_order:
+            return _no("end_of_line", prefix_indexes=prefix_indexes)
+        bounded = cand_order[:max_candidates]
+        candidates = []
+        for nxt in bounded:
+            seq = self._sequential_substrate_evidence(
+                list(tokens) + [nxt])
+            idxs = cand_map[nxt]
+            candidates.append({
+                "token": nxt,
+                "next_token": nxt,
+                "sources": [sources[i][0] for i in idxs],
+                "source_indexes": list(idxs),
+                "substrate": seq,
+                "validated": seq["validated"],
+            })
+        chosen = None
+        for cand in candidates:
+            if cand["validated"]:
+                chosen = cand
+                break
+        if chosen is None:
+            last = (candidates[-1]["substrate"] if candidates
+                    else self._empty_sequential_evidence())
+            return _no("no_substrate_validated_candidate",
+                       candidates=candidates, substrate=last,
+                       tried=len(candidates), attested=True,
+                       prefix_indexes=prefix_indexes)
+        nxt = chosen["token"]
+        return {
+            "text": nxt,
+            "token": nxt,
+            "next_token": nxt,
+            "mode": "prediction",
+            "reason": "attested_transition_substrate_validated",
+            "prefix": prefix_text,
+            "prefix_tokens": list(tokens),
+            "completion": prefix_text + " " + nxt,
+            "sources": list(chosen["sources"]),
+            "source_indexes": list(chosen["source_indexes"]),
+            "prefix_sources": [sources[i][0] for i in prefix_indexes],
+            "prefix_source_indexes": list(prefix_indexes),
+            "candidates": candidates,
+            "candidates_tried": len(candidates),
+            "substrate": chosen["substrate"],
+            "attested": True,
+            "novel": False,
+        }
 
     # -- talking back ---------------------------------------------------------
 

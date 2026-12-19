@@ -91,9 +91,15 @@ class TestSubstrateDrive(unittest.TestCase):
         self.assertGreater(network.total_spikes, before_net_spikes)
         self.assertGreater(_pool_neuron_spikes(network),
                            before_pool_spikes)
-        # Evidence agrees with the pool's own accounting for this call.
+        # Evidence agrees with the pool's own accounting for this
+        # call: one bag-of-tokens candidate drive, plus the
+        # sequential in-order drive of the chosen candidate.
+        seq = sub["sequential"]
+        self.assertTrue(seq["validated"])
+        self.assertEqual([step["token"] for step in seq["steps"]],
+                         ["the", "telescope", "shows", "north"])
         self.assertEqual(pool.drive_spikes_total - before_drive_total,
-                         sub["drive_spikes"])
+                         sub["drive_spikes"] + seq["drive_spikes"])
 
     def test_compose_is_pure_wrt_memory_storage_but_drives(self):
         tb = _taught()

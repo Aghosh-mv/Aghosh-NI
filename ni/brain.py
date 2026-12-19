@@ -463,6 +463,18 @@ class NIBrain:
         """Speak a newly composed line ("" if nothing composes)."""
         return self._talkable().say_composed(cue_token=cue_token)
 
+    def predict_next(self, prefix=None, max_candidates: int = 4) -> dict:
+        """Predict the next token after a heard prefix, in order.
+
+        Pure with respect to memory storage (sequential validation
+        drives the unified pool -- spike/drive counters move as
+        evidence in ``result["substrate"]["steps"]``); see
+        ``TalkableBrain.predict_next`` for the honest operational
+        definition and limits.
+        """
+        return self._talkable().predict_next(
+            prefix=prefix, max_candidates=max_candidates)
+
     def start_background_consolidation(self) -> dict:
         """Consolidate a memory snapshot in the background.
 

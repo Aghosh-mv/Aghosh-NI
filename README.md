@@ -56,7 +56,14 @@ shows north" and it can say "the telescope shows north" —
 in chat gets a novel composed reply (`mode="composed"`, with
 pool-substrate evidence in `result["composed"]["substrate"]`).
 Candidates are driven through the one unified spiking pool and
-must validate by pool completion before they are spoken. That is
+must validate by pool completion before they are spoken; the chosen
+candidate also carries in-order sequential drive evidence
+(`result["substrate"]["sequential"]`). The brain can also predict
+what comes next in order: `brain.predict_next("the telescope shows")`
+returns only a token attested immediately after that exact prefix in
+a heard line ("rings"), driven token-by-token in order through the
+same unified pool, or an honest `no_prediction` for an unknown
+prefix, end of line, or too few sources. That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
 `say()` still volunteers whole remembered utterances.
@@ -68,4 +75,5 @@ the consolidated copy is swapped in only between turns, with the
 tail logged in the meantime replayed on top — no turn is lost.
 `memory.memory_versions()` reports `logged` / `consolidated_up_to` /
 `pending`. Run it: `python examples/talkable_brain.py`. Novel
-recombination: `python examples/composed_brain.py`.
+recombination: `python examples/composed_brain.py`. Sequence
+prediction: `python examples/prediction_brain.py`.
