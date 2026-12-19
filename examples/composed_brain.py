@@ -100,8 +100,14 @@ def main():
           f"candidates_tried={sub['candidates_tried']}")
     print(f"   pool neuron spikes {pool_spikes_before} -> "
           f"{pool_neuron_spikes()} (compose drove the unified pool)")
+    seq = sub["sequential"]
+    print(f"   sequential: validated={seq['validated']} "
+          f"drive_spikes={seq['drive_spikes']} "
+          f"steps={[(s['token'], s['overlap']) for s in seq['steps']]!r}")
     assert c["text"] == TEL_NORTH and c["novel"]
     assert sub["validated"] and sub["drive_spikes"] > 0
+    assert seq["validated"] and seq["drive_spikes"] > 0
+    assert [s["token"] for s in seq["steps"]] == c["tokens"]
     assert tb.memory.pool.drive_spikes_total > drives_before
     assert pool_neuron_spikes() > pool_spikes_before
     assert c["text"] not in TAUGHT

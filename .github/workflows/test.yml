@@ -30,3 +30,4 @@ jobs:
           python examples/talkable_brain.py
           python examples/unified_brain.py
           python examples/composed_brain.py
+          python examples/prediction_brain.py
