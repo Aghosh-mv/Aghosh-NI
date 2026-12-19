@@ -186,9 +186,13 @@ class NeuralNetwork:
                         if syn is not None:
                             syn.receive_pre_spike(now_ms=self.time)
 
-        # 2. Prune old spike traces
+        # 2. Prune old spike traces. Synapses with empty traces stay
+        # empty under pruning, so skipping them is semantically
+        # identical and keeps step() usable on large unified pools
+        # where most synapses have never carried a spike.
         for syn in self.synapses.values():
-            syn.trace.prune(max_age_ms=100.0, now_ms=self.time)
+            if syn.trace.pre_spikes or syn.trace.post_spikes:
+                syn.trace.prune(max_age_ms=100.0, now_ms=self.time)
 
         # 3. Update network statistics
         active_neurons = sum(1 for n in self.neurons.values() if n.time_since_spike < 10.0)

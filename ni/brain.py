@@ -24,6 +24,7 @@ No central controller. No token prediction.
 """
 
 import hashlib
+import random
 import time
 
 from .core.network import NeuralNetwork
@@ -52,24 +53,52 @@ class NIBrain:
     It thinks through mechanisms, not token prediction.
     """
 
+    @property
+    def network(self):
+        """The brain's one spiking network (the unified substrate).
+
+        Delegates to the memory pool's network, so when a versioned
+        snapshot swap replaces the pool between turns, the brain
+        automatically perceives/thinks through the swapped-in
+        network -- there is never a stale second network.
+        """
+        mem = self.__dict__.get("memory")
+        if mem is not None:
+            return mem.network
+        return self.__dict__["_network"]
+
+    @network.setter
+    def network(self, value):
+        self.__dict__["_network"] = value
+        mem = self.__dict__.get("memory")
+        if mem is not None:
+            mem.network = value
+
     def __init__(self, name: str = "ni_brain", n_hidden: int = 32,
                  seed: int = 42):
         self.name = name
         self.born_at = time.time()
 
-        # Core systems
-        self.network = NeuralNetwork()
+        # Core systems, on ONE unified spiking substrate: the
+        # memory pool's 512 units are neurons in the same network
+        # as the hidden recurrent core, and pool weights are that
+        # network's synapses (see ni/memory/pool.py). Sensory
+        # inputs drive the hidden core; the hidden core and the
+        # pool are wired to each other below, so activity crosses
+        # both ways through ordinary synapses.
+        self._network = NeuralNetwork()
         self.neuromodulation = NeuromodulationSystem()
         self.oscillations = OscillationSystem()
         self.emotions = EmotionalSystem()
-        self.memory = MemorySystem()
+        self.memory = MemorySystem(network=self._network)
         self.thalamus = Thalamus()
 
         # Recurrent hidden pool: without these synapses the network
         # is a bag of isolated neurons and STDP cannot learn anything.
-        self.hidden_pool = self.network.build_recurrent(
+        self.hidden_pool = self._network.build_recurrent(
             n_hidden=n_hidden, density=0.3, weight=0.02, seed=seed,
         )
+        self._wire_hidden_pool(seed)
 
         # State
         self.awake = True
@@ -79,6 +108,32 @@ class NIBrain:
         # Experience counter
         self.experience_count = 0
         self.learning_events = 0
+
+    def _wire_hidden_pool(self, seed: int = 42):
+        """Sparse bidirectional synapses: hidden core <-> pool units.
+
+        Deterministic (seeded) wiring in the shared network: each
+        hidden neuron drives a sample of pool units and each pool
+        unit drives a few hidden neurons, at a weight strong enough
+        that a firing presynaptic side measurably moves the other
+        side. This is what makes the pool and the spiking recurrent
+        core one substrate rather than two neighbouring systems:
+        perceive drives hidden -> pool, and pool store/recall/replay
+        drives pool -> hidden, through the same Synapse objects.
+        """
+        rng = random.Random(seed + 777)
+        pool_ids = list(self.memory.pool.pool_ids)
+        hidden = list(self.hidden_pool)
+        if not pool_ids or not hidden:
+            return
+        per_hidden = min(48, len(pool_ids))
+        for h in hidden:
+            for pid in rng.sample(pool_ids, per_hidden):
+                self.network.add_synapse(h, pid, weight=0.15)
+        per_pool = min(3, len(hidden))
+        for pid in pool_ids:
+            for h in rng.sample(hidden, per_pool):
+                self.network.add_synapse(pid, h, weight=0.15)
 
     # -- encoding helpers -------------------------------------------------
 
@@ -158,6 +213,12 @@ class NIBrain:
         # 3. Plasticity rate follows the chemistry.
         plasticity_rate = self.neuromodulation.get_plasticity_rate()
         for synapse in self.network.synapses.values():
+            # Pool-pool synapses learn by the pool's Hebbian
+            # store/consolidate rule (plasticity locked at 0); every
+            # other synapse follows the chemistry.
+            if (synapse.pre_id.startswith("pool_")
+                    and synapse.post_id.startswith("pool_")):
+                continue
             synapse.plasticity_rate = plasticity_rate
 
         return self._generate_response(spikes, emotional_tags)
@@ -235,9 +296,13 @@ class NIBrain:
         1. For each episodic memory: re-drive its sensory inputs
            through the spiking network (spikes are counted, so the
            returned ``activity`` is measured, not 0.0 by accident).
-        2. Consolidate hippocampus -> neocortex and replay every
+        2. Replay every stored pool pattern through the unified
+           substrate itself: drive its pool neurons in the shared
+           network (``pool_replay_spikes``), so think() exercises
+           the same neurons/synapses recall uses.
+        3. Consolidate hippocampus -> neocortex and replay every
            pool pattern (Hebbian strengthening at half rate).
-        3. Report replay counts, pool stats and measured activity.
+        4. Report replay counts, pool stats and measured activity.
         """
         all_spikes = []
         # 1. Replay: brief internal dynamics + episode replay.
@@ -261,7 +326,14 @@ class NIBrain:
                     self.network.stimulate(neuron_id, self._encode_current(value))
                 replay_spikes += len(self.network.step())
 
-        # 2. Consolidate (hippocampus -> neocortex + pool replay).
+        # 2. Replay through the unified pool substrate: fire every
+        # stored pattern's pool neurons in the shared network.
+        pool_replay_spikes = 0
+        for entry in list(self.memory.pool.entries.values()):
+            pool_replay_spikes += self.memory.pool.reactivate(entry.pattern)
+        replay_spikes += pool_replay_spikes
+
+        # 3. Consolidate (hippocampus -> neocortex + pool replay).
         consolidation = self.memory.consolidate(force=True) or {}
         pool_stats = consolidation.get("pool", {})
 
@@ -272,6 +344,7 @@ class NIBrain:
         return {
             "spikes": total_spikes,
             "replay_spikes": replay_spikes,
+            "pool_replay_spikes": pool_replay_spikes,
             "replayed_memories": replayed_memories,
             "activity": round(self.network.network_activity, 3),
             "oscillations": self.oscillations.dominant_wave.name,
@@ -291,12 +364,13 @@ class NIBrain:
         """
         self.awake = False
         stats = {"cycles": cycles, "replayed_memories": 0,
-                 "replay_spikes": 0, "pool": {}}
+                 "replay_spikes": 0, "pool_replay_spikes": 0, "pool": {}}
         try:
             for _ in range(cycles):
                 out = self.think(duration_ms=50.0)
                 stats["replayed_memories"] += out.get("replayed_memories", 0)
                 stats["replay_spikes"] += out.get("replay_spikes", 0)
+                stats["pool_replay_spikes"] += out.get("pool_replay_spikes", 0)
                 stats["pool"] = out.get("pool", {})
         finally:
             self.awake = True

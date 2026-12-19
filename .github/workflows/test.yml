@@ -28,3 +28,4 @@ jobs:
           python examples/first_brain.py
           python examples/pool_recall.py
           python examples/talkable_brain.py
+          python examples/unified_brain.py
