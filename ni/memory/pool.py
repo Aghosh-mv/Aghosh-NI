@@ -276,6 +276,34 @@ class PoolMemory:
         count, _spiked = self._drive_units(set(pattern), steps=steps)
         return count
 
+    def drive_and_complete(self, cue_units) -> dict:
+        """Drive cue units through the shared network, then complete.
+
+        Substrate half of composition validation (and any other
+        caller that wants measured pool activity for a cue set):
+        the cue units spike in ``self.network`` via
+        ``_drive_units`` (``network.step()`` -- the same neurons and
+        synapses learning/recall/sleep use), then recurrent pool
+        synapses propagate the clamped cue via ``_propagate``.
+        Returns measured drive evidence plus the completed unit
+        set. Stores nothing: patterns/entries are unchanged, while
+        drive counters and neuron spike counts move as the
+        measurement. Spike counts are live dynamics (they can vary
+        between repeated calls); the completed set is deterministic
+        given the pool weights, whose plasticity is locked during
+        readout.
+        """
+        units = {u for u in cue_units if 0 <= u < self.pool_size}
+        spikes, spiked = self._drive_units(units)
+        completed = self._propagate(set(units)) if units else set()
+        return {
+            "drive_spikes": spikes,
+            "spiked_units": len(spiked),
+            "cue_units": len(units),
+            "completed_units": len(completed),
+            "completed": frozenset(completed),
+        }
+
     def store(self, memory_id: str, content: dict, emotional_weight: float = 0.5,
               memory_ref=None):
         """Learn a content dict: encode sparsely, Hebbian-strengthen

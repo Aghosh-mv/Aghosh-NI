@@ -451,8 +451,11 @@ class NIBrain:
     def compose(self, cue_token=None) -> dict:
         """Recompose a novel utterance from learned fragments.
 
-        Pure (stores nothing); see ``TalkableBrain.compose`` for the
-        honest operational definition and limits.
+        Pure with respect to memory storage (validating a candidate
+        drives the unified pool -- spike/drive counters move as
+        evidence in ``result["substrate"]``); see
+        ``TalkableBrain.compose`` for the honest operational
+        definition and limits.
         """
         return self._talkable().compose(cue_token=cue_token)
 

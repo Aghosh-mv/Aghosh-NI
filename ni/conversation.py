@@ -41,17 +41,27 @@ How the talkable layer works, honestly:
   utterance actually attested, (3) ends at a learned
   utterance-final token, (4) repeats no token, (5) is attested by
   at least two distinct source utterances, and (6) was never stored
-  verbatim. ``compose`` is pure (stores nothing); ``say_composed``
+  verbatim. ``compose`` is pure with respect to memory storage
+  (it stores nothing -- memory versions and stored texts are
+  unchanged -- although validating a candidate drives the unified
+  pool, so spike/drive counters move as evidence); ``say_composed``
   speaks the result and hears it as the brain's own speech, or
   returns "" when nothing composes.
 
 Honest boundary: this is fragment recombination over attested local
 transitions, not grammar or semantics. It needs a shared bridge
 token between source utterances (disjoint lines cannot recompose),
-the search itself is a deterministic graph search over stored
-tokens (it does not fire the spiking substrate -- pool recall and
-sleep replay still do), and thresholds/bridges are whatever the
-heard lines happen to share. Composed lines the brain says itself
+the candidate search is a deterministic graph search over stored
+tokens whose bounded candidates (at most ``candidate_limit`` per
+search) must then validate on the unified spiking substrate: each
+candidate drives the pool neurons in the brain's one network and
+recurrent pool completion must cover every candidate token's
+stored token-link pattern at the pool's completion threshold
+(evidence in ``result["substrate"]``; spike counters move, memory
+storage does not). The first validated candidate in search order
+wins, so previously proven choices are preserved when they
+validate, and thresholds/bridges are whatever the heard lines
+happen to share. Composed lines the brain says itself
 are stored as its own speech and are excluded as future composition
 sources, and a stored composed line is never re-offered as novel.
 A talkable memory-brain that can recombine what it heard, not a
@@ -199,7 +209,12 @@ class TalkableBrain:
     # attested by heard user-spoken utterances, ends at a learned
     # utterance-final token, repeats no token, has transitions attested
     # by >= 2 distinct source utterances, and is not any stored chat
-    # text (user or brain's own). Nothing semantic is claimed: if two
+    # text (user or brain's own). A candidate also has to validate
+    # on the unified pool substrate (see ``_substrate_evidence``):
+    # bounded candidates are driven through the shared spiking
+    # network and pool completion must cover each token's stored
+    # token-link pattern; the first validated candidate in BFS
+    # order wins. Nothing semantic is claimed: if two
     # lines share no bridge token, no path can cross between them and
     # composition honestly returns nothing.
 
@@ -232,19 +247,92 @@ class TalkableBrain:
         """Every stored chat text, any speaker (novelty exclusion)."""
         return [m.content["text"] for m in self._chat_memories()]
 
+    def _empty_substrate_evidence(self) -> dict:
+        """Substrate evidence for a composition attempt that drove nothing."""
+        return {
+            "validated": False,
+            "drive_spikes": 0,
+            "spiked_units": 0,
+            "cue_units": 0,
+            "completed_units": 0,
+            "token_overlaps": {},
+            "min_token_overlap": 0.0,
+            "mean_token_overlap": 0.0,
+            "threshold": self.memory.pool.completion_threshold,
+            "candidates_tried": 0,
+        }
+
+    def _substrate_evidence(self, candidate_tokens) -> dict:
+        """Drive a candidate's token patterns through the unified pool.
+
+        The candidate's per-token pool codes (``{"token": tok}`` --
+        the subset of each stored token-link pattern that a cue word
+        actually presents) are driven through the brain's one spiking
+        network (``memory.pool.network``, the same neurons/synapses
+        ``perceive``/recall/sleep use) and recurrently completed over
+        the pool synapses there. A token counts as substrate-supported
+        when the completed set covers at least
+        ``pool.completion_threshold`` of its best stored token-link
+        pattern; the candidate validates only when every token does.
+
+        This stores nothing: patterns, entries and memory versions
+        are unchanged. The network does spike (drive counters and
+        neuron spike counts move -- that movement is the evidence),
+        and completion sets/scores are deterministic given the pool
+        weights (pool-pool plasticity is locked during readout).
+        """
+        pool = self.memory.pool
+        cue_units = set()
+        for tok in candidate_tokens:
+            cue_units |= set(pool.encode({"token": tok}))
+        driven = pool.drive_and_complete(cue_units)
+        completed = driven["completed"]
+        wanted = set(candidate_tokens)
+        best_by_token = {}
+        for entry in pool.entries.values():
+            tok = entry.content.get("token")
+            if tok not in wanted or not entry.pattern:
+                continue
+            overlap = len(completed & set(entry.pattern)) / len(entry.pattern)
+            if overlap > best_by_token.get(tok, 0.0):
+                best_by_token[tok] = overlap
+        token_overlaps = {tok: round(best_by_token.get(tok, 0.0), 6)
+                          for tok in candidate_tokens}
+        values = list(token_overlaps.values())
+        threshold = pool.completion_threshold
+        return {
+            "validated": bool(values) and all(v >= threshold for v in values),
+            "drive_spikes": driven["drive_spikes"],
+            "spiked_units": driven["spiked_units"],
+            "cue_units": driven["cue_units"],
+            "completed_units": driven["completed_units"],
+            "token_overlaps": token_overlaps,
+            "min_token_overlap": min(values) if values else 0.0,
+            "mean_token_overlap": (sum(values) / len(values)) if values else 0.0,
+            "threshold": threshold,
+            "candidates_tried": 1,
+        }
+
     def _search_composition(self, sources=None, cue_token=None,
-                            max_tokens=None, node_budget: int = 10000):
+                            max_tokens=None, node_budget: int = 10000,
+                            candidate_limit: int = 4):
         """Breadth-first search for the shortest novel recomposition.
 
         Successor transitions are ordered cross-source-first (a
         transition attested by a source not yet used on this path
         goes first), then first-seen order, then alphabetical --
-        deterministic, so ``compose`` is repeatable. Returns
-        ``{"tokens": tuple, "source_indexes": [...]}`` or ``None``
-        when no qualifying path exists within ``max_tokens``
-        (default: the longest source length) and ``node_budget``
-        expansions. Raises ``ValueError`` for a cue that is not
-        exactly one token.
+        deterministic, so the chosen line is repeatable. Up to
+        ``candidate_limit`` qualifying candidates are collected in
+        that BFS order (the search still stops at ``node_budget``
+        expansions) and each is driven through the unified pool
+        substrate (see ``_substrate_evidence``); the first candidate
+        the substrate validates wins, so previously proven choices
+        are preserved whenever they validate, and a candidate the
+        pool cannot complete each token of is honestly skipped.
+        Returns ``{"tokens": tuple, "source_indexes": [...],
+        "substrate": {...}}``; ``tokens`` is empty when no candidate
+        exists within bounds or none validates. Raises ``ValueError``
+        for a cue that is not exactly one token.
         """
         if cue_token is not None:
             cue_tokens = tokenize(str(cue_token))
@@ -258,7 +346,8 @@ class TalkableBrain:
         if sources is None:
             sources = self._composition_sources()
         if len(sources) < 2:
-            return None
+            return {"tokens": (), "source_indexes": [],
+                    "substrate": self._empty_substrate_evidence()}
         if max_tokens is None:
             max_tokens = max(len(toks) for _text, toks in sources)
         stored_seqs = {tuple(tokenize(t))
@@ -291,16 +380,19 @@ class TalkableBrain:
             path = (start,)
             queue.append((path, frozenset()))
             visited.add(path)
+        candidates = []
         expanded = 0
-        while queue:
+        while queue and len(candidates) < candidate_limit:
             path, used = queue.popleft()
             expanded += 1
             if expanded > node_budget:
-                return None
+                break
             if (len(path) >= 2 and path[-1] in ends and len(used) >= 2
                     and (cue is None or cue in path)
                     and path not in stored_seqs):
-                return {"tokens": path, "source_indexes": sorted(used)}
+                candidates.append(
+                    {"tokens": path, "source_indexes": sorted(used)})
+                continue
             if len(path) >= max_tokens:
                 continue
             for nxt, info in successors(path[-1], used):
@@ -311,7 +403,19 @@ class TalkableBrain:
                     continue
                 visited.add(new_path)
                 queue.append((new_path, frozenset(used | info["sources"])))
-        return None
+        if not candidates:
+            return {"tokens": (), "source_indexes": [],
+                    "substrate": self._empty_substrate_evidence()}
+        last_evidence = None
+        for tried, candidate in enumerate(candidates, start=1):
+            evidence = self._substrate_evidence(candidate["tokens"])
+            evidence["candidates_tried"] = tried
+            last_evidence = evidence
+            if evidence["validated"]:
+                candidate["substrate"] = evidence
+                return candidate
+        return {"tokens": (), "source_indexes": [],
+                "substrate": last_evidence}
 
     def _multi_source_composition(self, tokens: list):
         """Novel recomposition cued by >= 2 distinct known tokens.
@@ -320,7 +424,7 @@ class TalkableBrain:
         tokens must contain at least two distinct tokens known from
         the composition sources, together cuing at least two
         distinct source utterances. Each known token is then tried
-        in order as the search cue; the first qualifying novel
+        in order as the search cue; the first substrate-validated novel
         recomposition wins. Returns the provenance dict or ``None``.
         Callers must compute this *before* hearing the new turn.
         """
@@ -345,7 +449,7 @@ class TalkableBrain:
         for tok in known:
             found = self._search_composition(sources=sources,
                                              cue_token=tok)
-            if found is not None:
+            if found is not None and found["tokens"]:
                 idxs = found["source_indexes"]
                 return {
                     "text": " ".join(found["tokens"]),
@@ -354,17 +458,26 @@ class TalkableBrain:
                     "source_indexes": idxs,
                     "cue_token": tok,
                     "cue_tokens": known,
+                    "substrate": found.get("substrate"),
                 }
         return None
 
     def compose(self, cue_token=None) -> dict:
         """Recompose a novel utterance from learned fragments.
 
-        Pure: stores nothing, changes no memory, and is
-        deterministic (repeated calls return the same result).
-        ``cue_token``, when given, must be exactly one token and
-        the result contains it; an unknown cue, too few sources,
-        or no bridge token between lines honestly yields
+        Pure with respect to memory storage: stores nothing and
+        changes no memory versions or stored texts, and the chosen
+        line is deterministic. Validating a candidate does drive
+        the unified pool substrate, however -- its pool neurons
+        spike in ``brain.network``/``memory.pool.network`` -- so
+        spike/drive counters move and are reported as evidence in
+        ``result["substrate"]`` (raw spike counts are live
+        measurements and may vary between calls; the completed-set
+        scores in the same dict are deterministic given the pool
+        weights). ``cue_token``, when given, must be exactly one
+        token and the result contains it; an unknown cue, too few
+        sources, no bridge token, or no substrate-validated
+        candidate honestly yields
         ``{"text": "", "mode": "no_composition", ...}`` -- never a
         guessed sentence. A multi-token cue raises ``ValueError``.
         """
@@ -379,18 +492,25 @@ class TalkableBrain:
             cue = None
         sources = self._composition_sources()
         found = self._search_composition(sources=sources, cue_token=cue)
-        if found is None:
+        if not found or not found["tokens"]:
+            substrate = ((found or {}).get("substrate")
+                         or self._empty_substrate_evidence())
             return {"text": "", "mode": "no_composition",
                     "cue_token": cue, "tokens": [], "sources": [],
-                    "source_indexes": [], "novel": False}
+                    "source_indexes": [], "novel": False,
+                    "substrate": substrate}
         idxs = found["source_indexes"]
         return {"text": " ".join(found["tokens"]), "mode": "composed",
                 "cue_token": cue, "tokens": list(found["tokens"]),
                 "sources": [sources[i][0] for i in idxs],
-                "source_indexes": idxs, "novel": True}
+                "source_indexes": idxs, "novel": True,
+                "substrate": found["substrate"]}
 
     def say_composed(self, cue_token=None) -> str:
         """Speak a newly composed line, if one can be composed.
+
+        The candidate is substrate-validated inside ``compose``
+        (pool neurons fire; nothing is stored by validating).
 
         The line is heard by the brain itself (speaker = the
         brain), so it becomes a stored own utterance: excluded as

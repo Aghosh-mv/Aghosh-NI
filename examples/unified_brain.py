@@ -22,9 +22,10 @@ through the same substrate. This demo shows, in one run:
 Honest boundary (unchanged here): the recall / say() paths reply
 with whole remembered utterances, and there is still no novel
 grammar generation in the unified substrate itself. The talkable
-layer now also has a separate fragment-recombination path
+layer now also has a fragment-recombination path
 (``compose`` / ``say_composed``) -- a deterministic search over
-stored tokens that does not fire this substrate; see
+stored tokens whose bounded candidates are then driven through
+and validated by this substrate's pool completion; see
 examples/composed_brain.py.
 """
 
