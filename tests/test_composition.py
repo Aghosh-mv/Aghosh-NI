@@ -8,7 +8,10 @@ What is being proved, against the live brain:
   north" -- transitions attested by two distinct sources, novel
   against every stored chat text;
 - a cue token is honoured (``compose("compass")`` contains compass);
-- ``compose()`` is pure: it stores nothing and is deterministic;
+- ``compose()`` is pure with respect to memory storage: it stores
+  nothing (memory versions unchanged) and the chosen line is
+  deterministic, while its substrate validation genuinely drives
+  the unified pool (spike evidence in ``result["substrate"]``);
 - ``say_composed()`` speaks the novel line and stores it as the
   brain's own speech, after which the same line (same cue) is never
   re-offered as novel, and the brain's own lines never become
@@ -82,8 +85,25 @@ class TestComposePure(unittest.TestCase):
         second = self.tb.compose("telescope")
         self.assertEqual(self.tb.memory.memory_versions(), before)
         self.assertEqual(first["text"], TEL_NORTH)
-        self.assertEqual(first, self.tb.compose())
-        self.assertEqual(second, self.tb.compose("telescope"))
+        # The chosen line (and its deterministic substrate scores)
+        # repeat exactly; raw spike counts are live measurements of
+        # a spiking network and may differ between calls.
+        again = self.tb.compose()
+        for key in ("text", "mode", "tokens", "sources",
+                    "source_indexes", "novel", "cue_token"):
+            self.assertEqual(first[key], again[key])
+        for key in ("token_overlaps", "min_token_overlap",
+                    "mean_token_overlap", "cue_units",
+                    "completed_units", "candidates_tried"):
+            self.assertEqual(first["substrate"][key],
+                             again["substrate"][key])
+        self.assertGreater(first["substrate"]["drive_spikes"], 0)
+        self.assertGreater(again["substrate"]["drive_spikes"], 0)
+        tel_again = self.tb.compose("telescope")
+        self.assertEqual(second["text"], tel_again["text"])
+        self.assertEqual(second["tokens"], tel_again["tokens"])
+        self.assertEqual(second["substrate"]["token_overlaps"],
+                         tel_again["substrate"]["token_overlaps"])
 
     def test_unknown_cue_composes_nothing(self):
         result = self.tb.compose("qxzvblorp")
@@ -191,6 +211,9 @@ class TestSleepAndBackgroundPersistence(unittest.TestCase):
         slept = tb.brain.sleep(cycles=1)
         self.assertGreater(slept["replayed_memories"], 0)
         self.assertEqual(tb.compose("compass")["text"], before)
+        after_sleep = tb.compose("compass")
+        self.assertTrue(after_sleep["substrate"]["validated"])
+        self.assertGreater(after_sleep["substrate"]["drive_spikes"], 0)
         recall = tb.respond("telescope?")
         self.assertEqual(recall["mode"], "recall")
         self.assertEqual(recall["text"], TEL)
@@ -207,6 +230,8 @@ class TestSleepAndBackgroundPersistence(unittest.TestCase):
         self.assertEqual(result["text"], TEL)
         composed = tb.compose()
         self.assertEqual(composed["text"], TEL_NORTH)
+        self.assertTrue(composed["substrate"]["validated"])
+        self.assertGreater(composed["substrate"]["drive_spikes"], 0)
         self.assertEqual(composed["sources"], [TEL, COMPASS])
 
 

@@ -53,7 +53,10 @@ told verbatim: teach it "the telescope shows rings" and "the compass
 shows north" and it can say "the telescope shows north" —
 `brain.compose()` (pure, with source provenance) /
 `brain.say_composed()`, and a two-word cue from two different lines
-in chat gets a novel composed reply (`mode="composed"`). That is
+in chat gets a novel composed reply (`mode="composed"`, with
+pool-substrate evidence in `result["composed"]["substrate"]`).
+Candidates are driven through the one unified spiking pool and
+must validate by pool completion before they are spoken. That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
 `say()` still volunteers whole remembered utterances.

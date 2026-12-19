@@ -12,9 +12,13 @@ What this shows:
 
   1. An empty brain composes nothing and says nothing.
   2. Teach it two lines sharing bridge tokens ("the", "shows").
-  3. ``compose()`` finds a novel recomposition (pure: stores
-     nothing), with provenance -- which heard lines attest it.
-     A cue token ("telescope" / "compass") is honoured.
+  3. ``compose()`` finds a novel recomposition (pure with respect
+     to memory storage: stores nothing), with provenance -- which
+     heard lines attest it. Each bounded candidate is driven
+     through the unified pool (the brain's one spiking network)
+     and must validate by pool completion; the substrate evidence
+     (spikes, completed units, per-token overlaps) is in the
+     result. A cue token ("telescope" / "compass") is honoured.
   4. Sleep consolidation changes nothing: the same novel line
      composes afterwards, and one-word whole recall still works.
   5. ``say_composed()`` speaks a novel line and stores it as the
@@ -28,9 +32,11 @@ What this shows:
 
 Honest boundary: fragment recombination over attested local
 transitions, not grammar or semantics. Disjoint lines with no
-shared bridge token cannot recompose; the search is a
-deterministic graph search over stored tokens and does not fire
-the spiking substrate. See ni/conversation.py.
+shared bridge token cannot recompose. The search is a
+deterministic graph search over stored tokens, and the pool
+substrate validates bounded candidates by driving/completing
+their token patterns -- it does not supply word order, grammar
+or semantics. See ni/conversation.py.
 """
 
 import os
@@ -53,6 +59,11 @@ def show(label, result):
     if result.get("composed"):
         c = result["composed"]
         print(f"   composed from {c['sources']!r} cues={c['cue_tokens']!r}")
+        sub = c.get("substrate") or {}
+        print(f"   substrate: validated={sub.get('validated')} "
+              f"drive_spikes={sub.get('drive_spikes')} "
+              f"completed_units={sub.get('completed_units')} "
+              f"token_overlaps={sub.get('token_overlaps')!r}")
 
 
 def main():
@@ -72,10 +83,27 @@ def main():
     print(f"   heard: {COMPASS!r}")
 
     print("\n3) COMPOSE: novel lines, never told verbatim (compose stores nothing)")
+    def pool_neuron_spikes():
+        return sum(n.spike_count for nid, n in tb.brain.network.neurons.items()
+                   if nid.startswith("pool_"))
+    pool_spikes_before = pool_neuron_spikes()
+    drives_before = tb.memory.pool.drive_spikes_total
     c = tb.compose()
+    sub = c["substrate"]
     print(f"   compose() -> {c['text']!r} sources={c['sources']!r} "
           f"novel={c['novel']}")
+    print(f"   substrate: validated={sub['validated']} "
+          f"drive_spikes={sub['drive_spikes']} "
+          f"spiked_units={sub['spiked_units']} "
+          f"completed_units={sub['completed_units']} "
+          f"token_overlaps={sub['token_overlaps']!r} "
+          f"candidates_tried={sub['candidates_tried']}")
+    print(f"   pool neuron spikes {pool_spikes_before} -> "
+          f"{pool_neuron_spikes()} (compose drove the unified pool)")
     assert c["text"] == TEL_NORTH and c["novel"]
+    assert sub["validated"] and sub["drive_spikes"] > 0
+    assert tb.memory.pool.drive_spikes_total > drives_before
+    assert pool_neuron_spikes() > pool_spikes_before
     assert c["text"] not in TAUGHT
     assert c["sources"] == [TEL, COMPASS]
     ct = tb.compose("telescope")
@@ -93,6 +121,7 @@ def main():
     after = tb.compose("compass")["text"]
     print(f"   compose('compass') before={before!r} after={after!r}")
     assert after == before == COMPASS_RINGS
+    assert tb.compose("compass")["substrate"]["validated"]
     r1 = tb.respond("telescope?")
     show("   you: 'telescope?'", r1)
     assert r1["mode"] == "recall" and r1["text"] == TEL
@@ -111,6 +140,8 @@ def main():
     assert r2["mode"] == "composed"
     assert r2["text"] == COMPASS_RINGS and r2["text"] not in TAUGHT
     assert r2["composed"]["sources"] == [TEL, COMPASS]
+    assert r2["composed"]["substrate"]["validated"]
+    assert r2["composed"]["substrate"]["drive_spikes"] > 0
 
     print("\n7) REGRESSIONS: single cue recalls whole; stranger never fakes")
     r3 = tb.respond("telescope?")
@@ -125,8 +156,9 @@ def main():
 
     print(f"\nfinal versions: {tb.memory.memory_versions()}")
     print("OK: composed brain -- novel sentences recombined from learned "
-          "fragments with provenance, whole recall and stranger rejection "
-          "unchanged, composition surviving sleep.")
+          "fragments with provenance, substrate-validated through the unified "
+          "pool, whole recall and stranger rejection unchanged, composition "
+          "surviving sleep.")
 
 
 if __name__ == "__main__":
