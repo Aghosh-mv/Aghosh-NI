@@ -47,9 +47,16 @@ print(brain.say())                            # volunteers from memory
 
 One word cues the whole remembered utterance (pool pattern
 completion over per-word token links). A stranger word never fakes a
-recall, and an empty brain stays silent. Replies are whole
-remembered utterances selected by recall / weighted memory — there
-is no grammar generation or novel-sentence composition yet.
+recall, and an empty brain stays silent. The brain can also
+*recombine* fragments of heard lines into a sentence it was never
+told verbatim: teach it "the telescope shows rings" and "the compass
+shows north" and it can say "the telescope shows north" —
+`brain.compose()` (pure, with source provenance) /
+`brain.say_composed()`, and a two-word cue from two different lines
+in chat gets a novel composed reply (`mode="composed"`). That is
+fragment recombination over attested token transitions, not grammar
+or semantics: it needs a shared bridge token between lines.
+`say()` still volunteers whole remembered utterances.
 
 Chat stays responsive during consolidation
 (`ni/memory/versioned.py`): every experience is appended to the log
@@ -57,4 +64,5 @@ immediately, a background thread consolidates a *snapshot copy*, and
 the consolidated copy is swapped in only between turns, with the
 tail logged in the meantime replayed on top — no turn is lost.
 `memory.memory_versions()` reports `logged` / `consolidated_up_to` /
-`pending`. Run it: `python examples/talkable_brain.py`.
+`pending`. Run it: `python examples/talkable_brain.py`. Novel
+recombination: `python examples/composed_brain.py`.

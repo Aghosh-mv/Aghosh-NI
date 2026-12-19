@@ -448,6 +448,18 @@ class NIBrain:
         """Volunteer an utterance from memory ("" if nothing heard)."""
         return self._talkable().say()
 
+    def compose(self, cue_token=None) -> dict:
+        """Recompose a novel utterance from learned fragments.
+
+        Pure (stores nothing); see ``TalkableBrain.compose`` for the
+        honest operational definition and limits.
+        """
+        return self._talkable().compose(cue_token=cue_token)
+
+    def say_composed(self, cue_token=None) -> str:
+        """Speak a newly composed line ("" if nothing composes)."""
+        return self._talkable().say_composed(cue_token=cue_token)
+
     def start_background_consolidation(self) -> dict:
         """Consolidate a memory snapshot in the background.
 

@@ -19,8 +19,13 @@ through the same substrate. This demo shows, in one run:
      memory level (the talkable layer may volunteer real memory,
      but never invents a recall).
 
-Honest boundary (unchanged): replies are whole remembered utterances.
-There is still no novel grammar generation.
+Honest boundary (unchanged here): the recall / say() paths reply
+with whole remembered utterances, and there is still no novel
+grammar generation in the unified substrate itself. The talkable
+layer now also has a separate fragment-recombination path
+(``compose`` / ``say_composed``) -- a deterministic search over
+stored tokens that does not fire this substrate; see
+examples/composed_brain.py.
 """
 
 import os
