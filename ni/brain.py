@@ -504,6 +504,20 @@ class NIBrain:
         return self._talkable().generate(
             start_token=start_token, max_tokens=max_tokens)
 
+    def generate_novel(self, start_token=None, max_tokens: int = 12,
+                       max_candidates: int = 4,
+                       node_budget: int = 10000) -> dict:
+        """Generate a novel line crossing between hear()-taught sources.
+
+        Opt-in only; generate()/say()/respond()/compose() defaults
+        unchanged. Pure with respect to memory storage (sequential
+        + bag validation drive the unified pool -- counters move as
+        evidence); see ``TalkableBrain.generate_novel``.
+        """
+        return self._talkable().generate_novel(
+            start_token=start_token, max_tokens=max_tokens,
+            max_candidates=max_candidates, node_budget=node_budget)
+
     def say_generated(self, start_token=None,
                       max_tokens: int = 12) -> str:
         """Speak a stepwise-generated line ("" if it refuses)."""
