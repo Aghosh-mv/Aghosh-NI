@@ -16,8 +16,13 @@ How the talkable layer works, honestly:
 - ``respond(text)``: recall runs *before* the new utterance is stored
   (so the brain does not just echo you). It cues the pool with each
   word of your text and completes to a previously heard utterance.
-  If a word completes, the brain replies with that utterance
-  (``mode="recall"``). If nothing completes -- a stranger word -- it
+  If your words cue at least two distinct known tokens from at
+  least two different heard lines, it instead recomposes a novel
+  line from their fragments (``mode="composed"``, provenance in
+  ``result["composed"]``), computed before your turn is stored so
+  the prompt cannot pollute the fragments. If a word completes,
+  the brain replies with that utterance (``mode="recall"``). If
+  nothing completes -- a stranger word -- it
   says something else it remembers (``mode="spontaneous"``), or stays
   silent (``mode="no_memory"``) when it has heard nothing yet. It
   never invents a false recall for a stranger.
@@ -26,17 +31,38 @@ How the talkable layer works, honestly:
   This is the "talks back freely, whatever it likes" path: selection
   from living memory, not a scripted answer table.
 
-Honest boundary: there is no grammar generation and no novel-sentence
-composition yet. Replies are whole remembered utterances chosen by
-recall / weighted selection. That is a talkable memory-brain, not a
-language model -- and it is the demonstrable step from list-recall
-demos to free chat on top of the same pool.
+- ``compose(cue_token=None)`` / ``say_composed(cue_token=None)``:
+  fragment composition. The composer reads the distinct user-spoken
+  chat utterances already in hippocampal memory (the same texts the
+  per-word token links point at), tokenizes them with the same
+  ``tokenize``, and searches the attested token-to-token transitions
+  for the shortest sequence that (1) starts at a learned
+  utterance-start token, (2) follows only transitions some heard
+  utterance actually attested, (3) ends at a learned
+  utterance-final token, (4) repeats no token, (5) is attested by
+  at least two distinct source utterances, and (6) was never stored
+  verbatim. ``compose`` is pure (stores nothing); ``say_composed``
+  speaks the result and hears it as the brain's own speech, or
+  returns "" when nothing composes.
+
+Honest boundary: this is fragment recombination over attested local
+transitions, not grammar or semantics. It needs a shared bridge
+token between source utterances (disjoint lines cannot recompose),
+the search itself is a deterministic graph search over stored
+tokens (it does not fire the spiking substrate -- pool recall and
+sleep replay still do), and thresholds/bridges are whatever the
+heard lines happen to share. Composed lines the brain says itself
+are stored as its own speech and are excluded as future composition
+sources, and a stored composed line is never re-offered as novel.
+A talkable memory-brain that can recombine what it heard, not a
+language model.
 """
 
 from __future__ import annotations
 
 import random
 import re
+from collections import deque
 
 from .brain import NIBrain
 from .memory.versioned import BackgroundConsolidator
@@ -154,7 +180,9 @@ class TalkableBrain:
         Weighted by emotional weight / strength. Returns "" when the
         brain has heard nothing yet -- silence, not confabulation.
         What it says is then heard by the brain itself (speaker = the
-        brain), so its own words become memories too.
+        brain), so its own words become memories too. Composition
+        is the separate ``say_composed`` path; ``say`` deliberately
+        stays whole-utterance selection.
         """
         pick = self._spontaneous_pick()
         if pick is None:
@@ -163,26 +191,253 @@ class TalkableBrain:
         self.hear(text, speaker=self.name)
         return text
 
+    # -- fragment composition (novel utterances from learned parts) ------
+    #
+    # Operational definition of "composition" here, deliberately narrow
+    # so tests can prove or refute it: a token sequence that starts at
+    # a learned utterance-start token, follows only transitions
+    # attested by heard user-spoken utterances, ends at a learned
+    # utterance-final token, repeats no token, has transitions attested
+    # by >= 2 distinct source utterances, and is not any stored chat
+    # text (user or brain's own). Nothing semantic is claimed: if two
+    # lines share no bridge token, no path can cross between them and
+    # composition honestly returns nothing.
+
+    def _composition_sources(self) -> list:
+        """Distinct user-spoken chat utterances, in heard order.
+
+        Returns ``[(text, tokens_tuple), ...]``. The brain's own
+        utterances (``speaker == self.name``) are excluded so a line
+        it once composed/said cannot become evidence for composing
+        again; duplicate texts collapse to their first hearing.
+        """
+        sources = []
+        seen = set()
+        for m in self.memory.hippocampus.memories.values():
+            if m.content.get("kind") != "chat":
+                continue
+            if m.content.get("speaker") == self.name:
+                continue
+            text = m.content.get("text")
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            tokens = tuple(tokenize(text))
+            if len(tokens) < 2:
+                continue
+            sources.append((text, tokens))
+        return sources
+
+    def _stored_chat_texts(self) -> list:
+        """Every stored chat text, any speaker (novelty exclusion)."""
+        return [m.content["text"] for m in self._chat_memories()]
+
+    def _search_composition(self, sources=None, cue_token=None,
+                            max_tokens=None, node_budget: int = 10000):
+        """Breadth-first search for the shortest novel recomposition.
+
+        Successor transitions are ordered cross-source-first (a
+        transition attested by a source not yet used on this path
+        goes first), then first-seen order, then alphabetical --
+        deterministic, so ``compose`` is repeatable. Returns
+        ``{"tokens": tuple, "source_indexes": [...]}`` or ``None``
+        when no qualifying path exists within ``max_tokens``
+        (default: the longest source length) and ``node_budget``
+        expansions. Raises ``ValueError`` for a cue that is not
+        exactly one token.
+        """
+        if cue_token is not None:
+            cue_tokens = tokenize(str(cue_token))
+            if len(cue_tokens) != 1:
+                raise ValueError(
+                    "cue_token must be exactly one token, got %r"
+                    % (cue_token,))
+            cue = cue_tokens[0]
+        else:
+            cue = None
+        if sources is None:
+            sources = self._composition_sources()
+        if len(sources) < 2:
+            return None
+        if max_tokens is None:
+            max_tokens = max(len(toks) for _text, toks in sources)
+        stored_seqs = {tuple(tokenize(t))
+                       for t in self._stored_chat_texts()}
+        starts = []
+        ends = set()
+        transitions = {}
+        order = 0
+        for idx, (_text, tokens) in enumerate(sources):
+            if tokens[0] not in starts:
+                starts.append(tokens[0])
+            ends.add(tokens[-1])
+            for a, b in zip(tokens, tokens[1:]):
+                nxt_map = transitions.setdefault(a, {})
+                if b not in nxt_map:
+                    nxt_map[b] = {"sources": set(), "order": order}
+                    order += 1
+                nxt_map[b]["sources"].add(idx)
+
+        def successors(token, used):
+            def key(item):
+                _nxt, info = item
+                cross = 0 if (info["sources"] - used) else 1
+                return (cross, info["order"], _nxt)
+            return sorted(transitions.get(token, {}).items(), key=key)
+
+        queue = deque()
+        visited = set()
+        for start in starts:
+            path = (start,)
+            queue.append((path, frozenset()))
+            visited.add(path)
+        expanded = 0
+        while queue:
+            path, used = queue.popleft()
+            expanded += 1
+            if expanded > node_budget:
+                return None
+            if (len(path) >= 2 and path[-1] in ends and len(used) >= 2
+                    and (cue is None or cue in path)
+                    and path not in stored_seqs):
+                return {"tokens": path, "source_indexes": sorted(used)}
+            if len(path) >= max_tokens:
+                continue
+            for nxt, info in successors(path[-1], used):
+                if nxt in path:
+                    continue
+                new_path = path + (nxt,)
+                if new_path in visited:
+                    continue
+                visited.add(new_path)
+                queue.append((new_path, frozenset(used | info["sources"])))
+        return None
+
+    def _multi_source_composition(self, tokens: list):
+        """Novel recomposition cued by >= 2 distinct known tokens.
+
+        The gate for ``respond``'s composed path: the incoming
+        tokens must contain at least two distinct tokens known from
+        the composition sources, together cuing at least two
+        distinct source utterances. Each known token is then tried
+        in order as the search cue; the first qualifying novel
+        recomposition wins. Returns the provenance dict or ``None``.
+        Callers must compute this *before* hearing the new turn.
+        """
+        sources = self._composition_sources()
+        if len(sources) < 2:
+            return None
+        token_sources = {}
+        for idx, (_text, toks) in enumerate(sources):
+            for tok in set(toks):
+                token_sources.setdefault(tok, set()).add(idx)
+        known = []
+        for tok in tokens:
+            if tok in token_sources and tok not in known:
+                known.append(tok)
+        if len(known) < 2:
+            return None
+        cued = set()
+        for tok in known:
+            cued |= token_sources[tok]
+        if len(cued) < 2:
+            return None
+        for tok in known:
+            found = self._search_composition(sources=sources,
+                                             cue_token=tok)
+            if found is not None:
+                idxs = found["source_indexes"]
+                return {
+                    "text": " ".join(found["tokens"]),
+                    "tokens": list(found["tokens"]),
+                    "sources": [sources[i][0] for i in idxs],
+                    "source_indexes": idxs,
+                    "cue_token": tok,
+                    "cue_tokens": known,
+                }
+        return None
+
+    def compose(self, cue_token=None) -> dict:
+        """Recompose a novel utterance from learned fragments.
+
+        Pure: stores nothing, changes no memory, and is
+        deterministic (repeated calls return the same result).
+        ``cue_token``, when given, must be exactly one token and
+        the result contains it; an unknown cue, too few sources,
+        or no bridge token between lines honestly yields
+        ``{"text": "", "mode": "no_composition", ...}`` -- never a
+        guessed sentence. A multi-token cue raises ``ValueError``.
+        """
+        if cue_token is not None:
+            cue_tokens = tokenize(str(cue_token))
+            if len(cue_tokens) != 1:
+                raise ValueError(
+                    "cue_token must be exactly one token, got %r"
+                    % (cue_token,))
+            cue = cue_tokens[0]
+        else:
+            cue = None
+        sources = self._composition_sources()
+        found = self._search_composition(sources=sources, cue_token=cue)
+        if found is None:
+            return {"text": "", "mode": "no_composition",
+                    "cue_token": cue, "tokens": [], "sources": [],
+                    "source_indexes": [], "novel": False}
+        idxs = found["source_indexes"]
+        return {"text": " ".join(found["tokens"]), "mode": "composed",
+                "cue_token": cue, "tokens": list(found["tokens"]),
+                "sources": [sources[i][0] for i in idxs],
+                "source_indexes": idxs, "novel": True}
+
+    def say_composed(self, cue_token=None) -> str:
+        """Speak a newly composed line, if one can be composed.
+
+        The line is heard by the brain itself (speaker = the
+        brain), so it becomes a stored own utterance: excluded as
+        a future composition source, and never re-offered as novel.
+        Returns "" when nothing composes -- silence, not invention.
+        """
+        result = self.compose(cue_token=cue_token)
+        if not result["text"]:
+            return ""
+        self.hear(result["text"], speaker=self.name)
+        return result["text"]
+
     # -- talking back ---------------------------------------------------------
 
     def respond(self, text: str, speaker: str = "user") -> dict:
         """One chat turn: swap-if-ready, recall, hear, reply.
 
         Order matters: a finished background consolidation is swapped
-        in first (between turns), recall runs against *previous*
-        memories, then your utterance is stored, then the reply --
-        recalled whole, or spontaneously chosen -- is spoken and
-        stored as the brain's own utterance.
+        in first (between turns), the multi-source composition
+        check and recall both run against *previous* memories,
+        then your utterance is stored, then the reply -- composed
+        from fragments, recalled whole, or spontaneously chosen --
+        is spoken and stored as the brain's own utterance.
         """
         swap = self._between_turns()
         heard_text = str(text).strip()
-        hit, cue_token = self._recall_by_tokens(tokenize(heard_text))
+        input_tokens = tokenize(heard_text)
+        # Composition is computed before this turn is heard, so the
+        # prompt itself can never become a fragment source or make
+        # its own recombination look "novel".
+        composed = (self._multi_source_composition(input_tokens)
+                    if heard_text else None)
+        hit, cue_token = (None, None)
+        if composed is None:
+            hit, cue_token = self._recall_by_tokens(input_tokens)
         if heard_text:
             self.hear(heard_text, speaker=speaker)
         self.turn_count += 1
 
         recalled = None
-        if hit is not None:
+        composed_reply = None
+        if composed is not None:
+            reply = composed["text"]
+            mode = "composed"
+            cue_token = composed["cue_token"]
+            composed_reply = composed
+        elif hit is not None:
             reply = hit.content["text"]
             mode = "recall"
             recalled = {"speaker": hit.content.get("speaker"),
@@ -205,6 +460,7 @@ class TalkableBrain:
             "heard": heard_text,
             "cue_token": cue_token,
             "recalled": recalled,
+            "composed": composed_reply,
             "swap": swap,
             "versions": self.memory.memory_versions(),
             "turn": self.turn_count,

@@ -1,0 +1,133 @@
+"""Composed brain demo: novel sentences recombined from learned fragments.
+
+Run:  python3 examples/composed_brain.py
+
+Before this, the talkable brain could only answer with whole
+remembered utterances. Now it can also *recombine* fragments of
+lines it heard into a sentence it was never told verbatim:
+teach it "the telescope shows rings" and "the compass shows
+north", and it can say "the telescope shows north".
+
+What this shows:
+
+  1. An empty brain composes nothing and says nothing.
+  2. Teach it two lines sharing bridge tokens ("the", "shows").
+  3. ``compose()`` finds a novel recomposition (pure: stores
+     nothing), with provenance -- which heard lines attest it.
+     A cue token ("telescope" / "compass") is honoured.
+  4. Sleep consolidation changes nothing: the same novel line
+     composes afterwards, and one-word whole recall still works.
+  5. ``say_composed()`` speaks a novel line and stores it as the
+     brain's own speech; that line is then never re-offered as
+     novel for the same cue.
+  6. ``respond("telescope compass")`` -- two known tokens cuing
+     two different heard lines -- replies with a novel composed
+     line (mode="composed", provenance in result["composed"]).
+  7. A single-word cue still recalls the whole utterance, and a
+     stranger word never fakes a recall or a composition.
+
+Honest boundary: fragment recombination over attested local
+transitions, not grammar or semantics. Disjoint lines with no
+shared bridge token cannot recompose; the search is a
+deterministic graph search over stored tokens and does not fire
+the spiking substrate. See ni/conversation.py.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ni.conversation import TalkableBrain
+
+TEL = "the telescope shows rings"
+COMPASS = "the compass shows north"
+TEL_NORTH = "the telescope shows north"
+COMPASS_RINGS = "the compass shows rings"
+TAUGHT = {TEL, COMPASS}
+
+
+def show(label, result):
+    print(f"{label} -> mode={result['mode']} text={result['text']!r} "
+          f"cue={result['cue_token']!r}")
+    if result.get("composed"):
+        c = result["composed"]
+        print(f"   composed from {c['sources']!r} cues={c['cue_tokens']!r}")
+
+
+def main():
+    tb = TalkableBrain(seed=42)
+    print(f"brain: {tb.brain}")
+
+    print("\n1) EMPTY BRAIN: nothing heard, nothing to recombine")
+    print(f"   compose()  -> {tb.compose()}")
+    print(f"   say_composed() -> {tb.say_composed()!r}")
+    print(f"   say() -> {tb.say()!r}")
+    assert tb.compose()["text"] == ""
+
+    print("\n2) TEACH two lines with shared bridge tokens")
+    tb.hear(TEL)
+    tb.hear(COMPASS)
+    print(f"   heard: {TEL!r}")
+    print(f"   heard: {COMPASS!r}")
+
+    print("\n3) COMPOSE: novel lines, never told verbatim (compose stores nothing)")
+    c = tb.compose()
+    print(f"   compose() -> {c['text']!r} sources={c['sources']!r} "
+          f"novel={c['novel']}")
+    assert c["text"] == TEL_NORTH and c["novel"]
+    assert c["text"] not in TAUGHT
+    assert c["sources"] == [TEL, COMPASS]
+    ct = tb.compose("telescope")
+    cc = tb.compose("compass")
+    print(f"   compose('telescope') -> {ct['text']!r}")
+    print(f"   compose('compass')   -> {cc['text']!r}")
+    assert "telescope" in ct["tokens"] and ct["text"] not in TAUGHT
+    assert "compass" in cc["tokens"] and cc["text"] not in TAUGHT
+
+    print("\n4) SLEEP: composition and whole recall survive consolidation")
+    before = tb.compose("compass")["text"]
+    slept = tb.brain.sleep(cycles=1)
+    print(f"   sleep -> replayed_memories={slept['replayed_memories']} "
+          f"pool_replay_spikes={slept['pool_replay_spikes']}")
+    after = tb.compose("compass")["text"]
+    print(f"   compose('compass') before={before!r} after={after!r}")
+    assert after == before == COMPASS_RINGS
+    r1 = tb.respond("telescope?")
+    show("   you: 'telescope?'", r1)
+    assert r1["mode"] == "recall" and r1["text"] == TEL
+
+    print("\n5) SAY_COMPOSED: speak a novel line, store it as own speech")
+    said = tb.say_composed("telescope")
+    print(f"   say_composed('telescope') -> {said!r}")
+    assert said == TEL_NORTH and said not in TAUGHT
+    again = tb.compose("telescope")
+    print(f"   compose('telescope') afterwards -> {again['text']!r}")
+    assert again["text"] == ""  # stored own lines are never re-offered as novel
+
+    print("\n6) TALK: two cues from two lines compose a novel reply")
+    r2 = tb.respond("telescope compass")
+    show("   you: 'telescope compass'", r2)
+    assert r2["mode"] == "composed"
+    assert r2["text"] == COMPASS_RINGS and r2["text"] not in TAUGHT
+    assert r2["composed"]["sources"] == [TEL, COMPASS]
+
+    print("\n7) REGRESSIONS: single cue recalls whole; stranger never fakes")
+    r3 = tb.respond("telescope?")
+    show("   you: 'telescope?'", r3)
+    assert r3["mode"] == "recall" and r3["text"] == TEL
+    r4 = tb.respond("qxzvblorp")
+    show("   you: 'qxzvblorp'", r4)
+    assert r4["mode"] != "recall" and r4["mode"] != "composed"
+    assert r4["cue_token"] is None and r4.get("composed") is None
+    assert r4["text"] in (TAUGHT | {TEL_NORTH, COMPASS_RINGS,
+                                   "telescope compass", "telescope?"})
+
+    print(f"\nfinal versions: {tb.memory.memory_versions()}")
+    print("OK: composed brain -- novel sentences recombined from learned "
+          "fragments with provenance, whole recall and stranger rejection "
+          "unchanged, composition surviving sleep.")
+
+
+if __name__ == "__main__":
+    main()

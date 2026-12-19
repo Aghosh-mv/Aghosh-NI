@@ -20,10 +20,12 @@ by this repo's mechanisms, not an LLM):
   6. ``say()``: the brain volunteers an utterance from its own
      memory, whatever comes to mind.
 
-Honest boundary: replies are whole remembered utterances chosen by
-recall / weighted selection. There is no grammar generation or
-novel-sentence composition yet -- this is a talkable memory-brain,
-not a language model.
+Honest boundary: the recall / say() paths in this demo reply with
+whole remembered utterances chosen by recall / weighted selection.
+Novel fragment recombination now exists as a separate path
+(``compose`` / ``say_composed``, mode="composed") -- see
+examples/composed_brain.py. Either way this is a talkable
+memory-brain, not a language model.
 """
 
 import os
