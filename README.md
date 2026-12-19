@@ -56,9 +56,15 @@ shows north" and it can say "the telescope shows north" —
 in chat gets a novel composed reply (`mode="composed"`, with
 pool-substrate evidence in `result["composed"]["substrate"]`).
 Candidates are driven through the one unified spiking pool and
-must validate by pool completion before they are spoken; the chosen
-candidate also carries in-order sequential drive evidence
-(`result["substrate"]["sequential"]`). The brain can also predict
+must pass BOTH gates, in order, before they are spoken: (1) bag
+completion (every token's pattern covered at the pool threshold),
+then (2) sequential in-order validation (tokens driven one at a
+time, every step at threshold). `result["substrate"]` reports
+`validated` (both gates), `bag_validated`,
+`sequential` (gate 2 for the chosen/last-tried candidate),
+`candidates_tried`, per-candidate `candidate_evidence`, and
+`total_drive_spikes` (bag + sequential spikes over every tried
+candidate). The brain can also predict
 what comes next in order: `brain.predict_next("the telescope shows")`
 returns only a token attested immediately after that exact prefix in
 a heard line ("rings"), driven token-by-token in order through the

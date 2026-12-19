@@ -68,18 +68,30 @@ transitions, not grammar or semantics. It needs a shared bridge
 token between source utterances (disjoint lines cannot recompose),
 the candidate search is a deterministic graph search over stored
 tokens whose bounded candidates (at most ``candidate_limit`` per
-search) must then validate on the unified spiking substrate: each
-candidate drives the pool neurons in the brain's one network and
-recurrent pool completion must cover every candidate token's
-stored token-link pattern at the pool's completion threshold
-(evidence in ``result["substrate"]``; spike counters move, memory
-storage does not). The first validated candidate in search order
-wins, so previously proven choices are preserved when they
-validate, and thresholds/bridges are whatever the heard lines
-happen to share. The chosen compose candidate also carries
-sequential, in-order drive evidence in
-``result["substrate"]["sequential"]`` (evidence only; selection is
-unchanged). ``predict_next`` likewise drives its prefix and
+search) must then pass on the unified spiking substrate, in this
+order: (1) bag completion -- each candidate drives the pool
+neurons in the brain's one network and recurrent completion
+must cover every candidate token's stored token-link pattern
+at the pool's completion threshold; (2) sequential validation
+-- the candidate's tokens are driven one at a time in
+candidate order and every step must meet the same threshold.
+The first candidate in search order passing BOTH gates wins,
+so previously proven choices are preserved when they pass
+both, and thresholds/bridges are whatever the heard lines
+happen to share. Evidence is in ``result["substrate"]``
+(spike counters move, memory storage does not): ``validated``
+means both gates passed, ``bag_validated`` is gate 1,
+``sequential`` is gate 2 for the chosen (or last tried)
+candidate, ``candidates_tried`` counts bounded candidates
+evaluated up to and including the chosen one (all of them
+when none passes), ``candidate_evidence`` lists every tried
+candidate with its own bag/sequential verdicts, and
+``total_drive_spikes`` is the sum of bag + sequential drive
+spikes over every tried candidate (``drive_spikes`` stays the
+reported candidate's bag drive). Sequential drive still uses
+per-token pool codes: attested transitions supply word order
+and sequential drive proves each step fired and completed in
+order -- neither is grammar or semantics. ``predict_next`` likewise drives its prefix and
 candidates in order, but pool codes are still per-token patterns:
 attested transitions supply which token may follow the prefix,
 sequential drive proves each step fired and completed in order --
@@ -231,12 +243,16 @@ class TalkableBrain:
     # attested by heard user-spoken utterances, ends at a learned
     # utterance-final token, repeats no token, has transitions attested
     # by >= 2 distinct source utterances, and is not any stored chat
-    # text (user or brain's own). A candidate also has to validate
-    # on the unified pool substrate (see ``_substrate_evidence``):
-    # bounded candidates are driven through the shared spiking
-    # network and pool completion must cover each token's stored
-    # token-link pattern; the first validated candidate in BFS
-    # order wins. Nothing semantic is claimed: if two
+    # text (user or brain's own). A candidate also has to pass
+    # BOTH gates on the unified pool substrate, in order (see
+    # ``_substrate_evidence`` / ``_sequential_substrate_evidence``):
+    # (1) bag completion -- bounded candidates are driven through
+    # the shared spiking network and pool completion must cover
+    # each token's stored token-link pattern; (2) sequential
+    # validation -- tokens driven one at a time in candidate
+    # order, every step meeting the same threshold. The first
+    # candidate passing both in BFS order wins. Nothing semantic
+    # is claimed: if two
     # lines share no bridge token, no path can cross between them and
     # composition honestly returns nothing.
 
@@ -273,7 +289,9 @@ class TalkableBrain:
         """Substrate evidence for a composition attempt that drove nothing."""
         return {
             "validated": False,
+            "bag_validated": False,
             "drive_spikes": 0,
+            "total_drive_spikes": 0,
             "spiked_units": 0,
             "cue_units": 0,
             "completed_units": 0,
@@ -282,6 +300,7 @@ class TalkableBrain:
             "mean_token_overlap": 0.0,
             "threshold": self.memory.pool.completion_threshold,
             "candidates_tried": 0,
+            "candidate_evidence": [],
             "sequential": self._empty_sequential_evidence(),
         }
 
@@ -323,8 +342,11 @@ class TalkableBrain:
                           for tok in candidate_tokens}
         values = list(token_overlaps.values())
         threshold = pool.completion_threshold
+        bag_validated = bool(values) and all(
+            v >= threshold for v in values)
         return {
-            "validated": bool(values) and all(v >= threshold for v in values),
+            "validated": bag_validated,
+            "bag_validated": bag_validated,
             "drive_spikes": driven["drive_spikes"],
             "spiked_units": driven["spiked_units"],
             "cue_units": driven["cue_units"],
@@ -334,6 +356,8 @@ class TalkableBrain:
             "mean_token_overlap": (sum(values) / len(values)) if values else 0.0,
             "threshold": threshold,
             "candidates_tried": 1,
+            "total_drive_spikes": driven["drive_spikes"],
+            "candidate_evidence": [],
             "sequential": self._empty_sequential_evidence(),
         }
 
@@ -415,10 +439,14 @@ class TalkableBrain:
         ``candidate_limit`` qualifying candidates are collected in
         that BFS order (the search still stops at ``node_budget``
         expansions) and each is driven through the unified pool
-        substrate (see ``_substrate_evidence``); the first candidate
-        the substrate validates wins, so previously proven choices
-        are preserved whenever they validate, and a candidate the
-        pool cannot complete each token of is honestly skipped.
+        substrate through BOTH gates, in order (see
+        ``_substrate_evidence`` then
+        ``_sequential_substrate_evidence``): (1) bag completion,
+        then (2) sequential in-order validation with every step
+        at threshold. The first candidate passing both wins, so
+        previously proven choices are preserved whenever they
+        pass both, and a candidate failing either gate is
+        honestly skipped (with its evidence recorded).
         Returns ``{"tokens": tuple, "source_indexes": [...],
         "substrate": {...}}``; ``tokens`` is empty when no candidate
         exists within bounds or none validates. Raises ``ValueError``
@@ -497,14 +525,48 @@ class TalkableBrain:
             return {"tokens": (), "source_indexes": [],
                     "substrate": self._empty_substrate_evidence()}
         last_evidence = None
+        candidate_evidence = []
+        total_drive_spikes = 0
         for tried, candidate in enumerate(candidates, start=1):
+            # Gate 1 (bag) first, then gate 2 (sequential, in
+            # candidate token order). Sequential evidence is
+            # computed for every tried bounded candidate -- not
+            # only bag-passing ones -- so a no_composition result
+            # shows the sequential tries too; ``candidate_limit``
+            # bounds this cost (sequential drive is never wired
+            # per BFS node). The sequential evidence computed
+            # here is reused as the chosen candidate's
+            # ``substrate["sequential"]`` -- no candidate is
+            # driven twice for the same gate.
             evidence = self._substrate_evidence(candidate["tokens"])
+            sequential = self._sequential_substrate_evidence(
+                candidate["tokens"])
+            bag_validated = evidence["bag_validated"]
+            both_validated = (bag_validated
+                              and sequential["validated"])
+            candidate_total = (evidence["drive_spikes"]
+                               + sequential["drive_spikes"])
+            total_drive_spikes += candidate_total
+            candidate_evidence.append({
+                "tokens": list(candidate["tokens"]),
+                "text": " ".join(candidate["tokens"]),
+                "source_indexes": list(candidate["source_indexes"]),
+                "bag_validated": bag_validated,
+                "sequential_validated": sequential["validated"],
+                "validated": both_validated,
+                "drive_spikes": evidence["drive_spikes"],
+                "sequential_drive_spikes": sequential["drive_spikes"],
+                "total_drive_spikes": candidate_total,
+                "token_overlaps": dict(evidence["token_overlaps"]),
+                "sequential": sequential,
+            })
+            evidence["validated"] = both_validated
+            evidence["sequential"] = sequential
             evidence["candidates_tried"] = tried
+            evidence["candidate_evidence"] = candidate_evidence
+            evidence["total_drive_spikes"] = total_drive_spikes
             last_evidence = evidence
-            if evidence["validated"]:
-                evidence["sequential"] = (
-                    self._sequential_substrate_evidence(
-                        candidate["tokens"]))
+            if both_validated:
                 candidate["substrate"] = evidence
                 return candidate
         return {"tokens": (), "source_indexes": [],
@@ -517,8 +579,9 @@ class TalkableBrain:
         tokens must contain at least two distinct tokens known from
         the composition sources, together cuing at least two
         distinct source utterances. Each known token is then tried
-        in order as the search cue; the first substrate-validated novel
-        recomposition wins. Returns the provenance dict or ``None``.
+        in order as the search cue; the first novel
+        recomposition passing both substrate gates (bag
+        completion, then sequential in-order validation) wins. Returns the provenance dict or ``None``.
         Callers must compute this *before* hearing the new turn.
         """
         sources = self._composition_sources()
@@ -569,8 +632,9 @@ class TalkableBrain:
         scores in the same dict are deterministic given the pool
         weights). ``cue_token``, when given, must be exactly one
         token and the result contains it; an unknown cue, too few
-        sources, no bridge token, or no substrate-validated
-        candidate honestly yields
+        sources, no bridge token, or no candidate passing both
+        gates (bag completion, then sequential in-order
+        validation; see ``result["substrate"]``) honestly yields
         ``{"text": "", "mode": "no_composition", ...}`` -- never a
         guessed sentence. A multi-token cue raises ``ValueError``.
         """
@@ -602,8 +666,10 @@ class TalkableBrain:
     def say_composed(self, cue_token=None) -> str:
         """Speak a newly composed line, if one can be composed.
 
-        The candidate is substrate-validated inside ``compose``
-        (pool neurons fire; nothing is stored by validating).
+        The candidate passes both substrate gates inside
+        ``compose`` (bag completion, then sequential in-order
+        validation; pool neurons fire, nothing is stored by
+        validating).
 
         The line is heard by the brain itself (speaker = the
         brain), so it becomes a stored own utterance: excluded as

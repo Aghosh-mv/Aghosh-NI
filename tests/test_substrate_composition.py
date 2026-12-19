@@ -94,11 +94,20 @@ class TestSubstrateDrive(unittest.TestCase):
         # Evidence agrees with the pool's own accounting for this
         # call: one bag-of-tokens candidate drive, plus the
         # sequential in-order drive of the chosen candidate.
+        # The chosen candidate passed BOTH gates (bag first,
+        # then sequential); validated means both.
+        self.assertTrue(sub["bag_validated"])
+        self.assertEqual(len(sub["candidate_evidence"]), 1)
+        self.assertTrue(sub["candidate_evidence"][0]["bag_validated"])
+        self.assertTrue(
+            sub["candidate_evidence"][0]["sequential_validated"])
         seq = sub["sequential"]
         self.assertTrue(seq["validated"])
         self.assertEqual([step["token"] for step in seq["steps"]],
                          ["the", "telescope", "shows", "north"])
         self.assertEqual(pool.drive_spikes_total - before_drive_total,
+                         sub["drive_spikes"] + seq["drive_spikes"])
+        self.assertEqual(sub["total_drive_spikes"],
                          sub["drive_spikes"] + seq["drive_spikes"])
 
     def test_compose_is_pure_wrt_memory_storage_but_drives(self):
@@ -171,6 +180,23 @@ class TestSubstrateGate(unittest.TestCase):
         self.assertLessEqual(sub["candidates_tried"], 4)
         self.assertGreater(sub["drive_spikes"], 0)
         self.assertGreater(pool.drive_spikes_total, drives_before)
+        # Sequential evidence is recorded for every tried
+        # candidate even when the bag gate fails: each record
+        # shows its steps, and the total drive accounts for all.
+        self.assertFalse(sub["bag_validated"])
+        self.assertEqual(len(sub["candidate_evidence"]),
+                         sub["candidates_tried"])
+        for record in sub["candidate_evidence"]:
+            self.assertFalse(record["bag_validated"])
+            self.assertFalse(record["sequential_validated"])
+            self.assertFalse(record["validated"])
+            self.assertEqual(
+                [s["token"] for s in record["sequential"]["steps"]],
+                record["tokens"])
+        self.assertEqual(
+            sub["total_drive_spikes"],
+            sum(r["total_drive_spikes"]
+                for r in sub["candidate_evidence"]))
         # With the real threshold restored, composition works again.
         again = tb.compose()
         self.assertEqual(again["text"], TEL_NORTH)
