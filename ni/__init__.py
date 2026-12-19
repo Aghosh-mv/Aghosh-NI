@@ -6,6 +6,7 @@ tagging, memory systems, and thalamic attention gating.
 """
 
 from .brain import NIBrain
+from .conversation import TalkableBrain
 
-__all__ = ["NIBrain"]
-__version__ = "0.2.0"
+__all__ = ["NIBrain", "TalkableBrain"]
+__version__ = "0.3.0"
