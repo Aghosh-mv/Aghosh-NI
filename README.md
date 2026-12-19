@@ -69,7 +69,15 @@ what comes next in order: `brain.predict_next("the telescope shows")`
 returns only a token attested immediately after that exact prefix in
 a heard line ("rings"), driven token-by-token in order through the
 same unified pool, or an honest `no_prediction` for an unknown
-prefix, end of line, or too few sources. That is
+prefix, end of line, or too few sources. It can also generate a
+whole line stepwise: `brain.generate()` starts at an attested
+start token and repeatedly appends the first predict-validated
+next token until `predict_next` reports an attested end of line
+(`mode="generated"`, per-step substrate evidence in
+`result["steps"]`); `brain.say_generated()` speaks a generated
+line and stores it as its own speech, never twice. Greedy
+generation often reproduces a taught line verbatim and reports
+`novel=False` honestly then. That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
 `say()` still volunteers whole remembered utterances.
@@ -82,4 +90,5 @@ tail logged in the meantime replayed on top — no turn is lost.
 `memory.memory_versions()` reports `logged` / `consolidated_up_to` /
 `pending`. Run it: `python examples/talkable_brain.py`. Novel
 recombination: `python examples/composed_brain.py`. Sequence
-prediction: `python examples/prediction_brain.py`.
+prediction: `python examples/prediction_brain.py`. Stepwise generation:
+`python examples/generated_brain.py`.

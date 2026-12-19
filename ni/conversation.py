@@ -63,6 +63,25 @@ How the talkable layer works, honestly:
   after the prefix. Pure with respect to memory storage, like
   ``compose`` (spike/drive counters move as evidence).
 
+- ``generate(start_token=None, max_tokens=12)`` /
+  ``say_generated(start_token=None, max_tokens=12)``: stepwise
+  generation. Starting from an attested source-start token (the
+  first source's first token by default), it repeatedly asks
+  ``predict_next`` for the next token after the exact tokens built
+  so far and appends the first substrate-validated continuation,
+  recording each step's sequential substrate evidence, until
+  ``predict_next`` reports ``end_of_line`` (success:
+  ``mode="generated"``) or a refusal is carried through honestly
+  (``mode="no_generation"``: ``too_few_sources``, ``unknown_start``,
+  ``max_tokens``, or a propagated ``predict_next`` reason).
+  Greedy first-validated choice per step: novel crossings are not
+  promised, and a generated line that reproduces a stored chat
+  text verbatim reports ``novel=False`` exactly like ``compose``
+  novelty. ``say_generated`` speaks a successful line and hears
+  it as the brain's own speech (excluded from future sources,
+  never stored twice as own speech); ``generate`` itself stores
+  nothing (spike/drive counters move as evidence only).
+
 Honest boundary: this is fragment recombination over attested local
 transitions, not grammar or semantics. It needs a shared bridge
 token between source utterances (disjoint lines cannot recompose),
@@ -844,6 +863,156 @@ class TalkableBrain:
             "attested": True,
             "novel": False,
         }
+
+    def generate(self, start_token=None, max_tokens: int = 12) -> dict:
+        """Generate a whole line token by token from a start token.
+
+        Starts at an attested source-start token (first token of
+        a user-spoken source utterance; same ``_composition_sources``
+        rules as ``compose``/``predict_next``: at least two distinct
+        sources, the brain's own lines excluded). ``start_token``,
+        when given, must be exactly one token and an attested
+        start; the default is the first attested start in
+        first-seen order. Empty/multi-token starts and bad
+        ``max_tokens`` (non-integer or below 1) raise
+        ``ValueError``.
+
+        Each step calls ``predict_next`` once with the exact
+        tokens built so far (``max_candidates=4``) and appends
+        its first substrate-validated token -- greedy
+        first-validated choice per step, so novel crossings are
+        not promised. Success requires ``predict_next`` to report
+        ``end_of_line`` for the assembled tokens (an attested
+        complete line) and returns ``mode="generated"`` with
+        text/tokens/novel/start_token/sources/source_indexes/
+        steps; each step records the prefix before it, the
+        chosen token, the candidates tried, its attesting
+        sources, and that step's ``predict_next`` substrate
+        evidence (reused, never re-driven). ``novel`` is True
+        only when the assembled sequence is not any stored chat
+        text (user or brain-own), exactly ``compose`` novelty --
+        a verbatim taught line honestly reports ``novel=False``.
+
+        Refusals return ``mode="no_generation"``, empty ``text``,
+        and the partial tokens/steps as evidence:
+        ``too_few_sources`` and ``unknown_start`` drive nothing;
+        ``max_tokens`` means the bound was reached before an
+        attested end of line; any other ``predict_next`` reason
+        is carried through unchanged.
+
+        Pure with respect to memory storage (versions/texts/
+        patterns unchanged; pool spike/drive counters move via
+        ``predict_next`` drives as evidence). The chosen text is
+        deterministic given the pool weights (raw spike counts
+        may vary between calls). Cost grows with steps: one
+        ``predict_next`` call per token, each driving up to
+        ``max_candidates`` candidates sequentially. Honest
+        boundary unchanged: attested transitions still supply
+        which tokens may follow what, and sequential drive only
+        proves each step fired and completed in order with
+        per-token pool codes. Not grammar or semantics;
+        ``respond``/``say`` are unchanged.
+        """
+        if (not isinstance(max_tokens, int)
+                or isinstance(max_tokens, bool) or max_tokens < 1):
+            raise ValueError(
+                "max_tokens must be a positive integer, got %r"
+                % (max_tokens,))
+        requested = None
+        if start_token is not None:
+            start_tokens = tokenize(str(start_token))
+            if len(start_tokens) != 1:
+                raise ValueError(
+                    "start_token must be exactly one token, got %r"
+                    % (start_token,))
+            requested = start_tokens[0]
+        sources = self._composition_sources()
+
+        def _no_generation(reason, tokens=(), start="", steps=(),
+                           indexes=()):
+            return {"text": "", "mode": "no_generation",
+                    "reason": reason, "tokens": list(tokens),
+                    "start_token": start, "novel": False,
+                    "sources": [sources[i][0] for i in indexes],
+                    "source_indexes": list(indexes),
+                    "steps": list(steps)}
+
+        if len(sources) < 2:
+            return _no_generation("too_few_sources",
+                                  start=requested or "")
+        starts = []
+        for _text, toks in sources:
+            if toks[0] not in starts:
+                starts.append(toks[0])
+        if requested is not None and requested not in starts:
+            return _no_generation("unknown_start", start=requested)
+        start = requested if requested is not None else starts[0]
+        tokens = [start]
+        steps = []
+        used_indexes = []
+        while True:
+            result = self.predict_next(list(tokens),
+                                       max_candidates=4)
+            if result["mode"] != "prediction":
+                if result["reason"] == "end_of_line":
+                    break
+                return _no_generation(result["reason"],
+                                      tokens=tokens, start=start,
+                                      steps=steps,
+                                      indexes=used_indexes)
+            if len(tokens) >= max_tokens:
+                return _no_generation("max_tokens", tokens=tokens,
+                                      start=start, steps=steps,
+                                      indexes=used_indexes)
+            steps.append({
+                "prefix": " ".join(tokens),
+                "prefix_tokens": list(tokens),
+                "token": result["token"],
+                "next_token": result["token"],
+                "sources": list(result["sources"]),
+                "source_indexes": list(result["source_indexes"]),
+                "candidates": [c["token"]
+                               for c in result["candidates"]],
+                "candidates_tried": result["candidates_tried"],
+                "substrate": result["substrate"],
+            })
+            for idx in result["source_indexes"]:
+                if idx not in used_indexes:
+                    used_indexes.append(idx)
+            tokens.append(result["token"])
+        stored_seqs = {tuple(tokenize(t))
+                       for t in self._stored_chat_texts()}
+        return {"text": " ".join(tokens), "mode": "generated",
+                "reason": "attested_transition_stepwise_generated",
+                "tokens": list(tokens), "start_token": start,
+                "novel": tuple(tokens) not in stored_seqs,
+                "sources": [sources[i][0] for i in used_indexes],
+                "source_indexes": list(used_indexes),
+                "steps": steps}
+
+    def say_generated(self, start_token=None,
+                      max_tokens: int = 12) -> str:
+        """Speak a stepwise-generated line, if one generates.
+
+        On success the line is heard by the brain itself
+        (speaker = the brain), like ``say_composed``: stored as
+        its own speech, excluded as a future composition /
+        prediction / generation source, and never stored twice
+        as own speech -- a repeat deterministic call returns ""
+        instead of duplicating it. When generation refuses,
+        returns "" and stores nothing.
+        """
+        result = self.generate(start_token=start_token,
+                               max_tokens=max_tokens)
+        if not result["text"]:
+            return ""
+        own_texts = {m.content["text"]
+                     for m in self._chat_memories()
+                     if m.content.get("speaker") == self.name}
+        if result["text"] in own_texts:
+            return ""
+        self.hear(result["text"], speaker=self.name)
+        return result["text"]
 
     # -- talking back ---------------------------------------------------------
 
