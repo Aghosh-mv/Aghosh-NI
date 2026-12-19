@@ -116,6 +116,17 @@ How the talkable layer works, honestly:
   never stored twice as own speech); ``generate`` itself stores
   nothing (spike/drive counters move as evidence only).
 
+- ``generate_novel(...)``: opt-in novel crossing generation.
+  Following only attested last-token transitions (not exact
+  prefixes), it stepwise builds -- every step sequential-validated
+  in order through the unified pool, the complete line also
+  bag-validated -- a never-stored line that crosses between two
+  hear()-taught sources at a shared bridge token
+  (``mode="generated_novel"``, crossing + per-step evidence in the
+  result), or an honest ``no_novel_generation``. Default
+  ``generate``/``say``/``respond`` behaviour is unchanged and
+  verbatim lines are never relabelled novel.
+
 Honest boundary: this is fragment recombination over attested local
 transitions, not grammar or semantics. It needs a shared bridge
 token between source utterances (disjoint lines cannot recompose),
@@ -1090,6 +1101,247 @@ class TalkableBrain:
                 "sources": [sources[i][0] for i in used_indexes],
                 "source_indexes": list(used_indexes),
                 "steps": steps}
+
+    def generate_novel(self, start_token=None, max_tokens: int = 12,
+                       max_candidates: int = 4,
+                       node_budget: int = 10000) -> dict:
+        """Generate a novel stepwise line that crosses between sources.
+
+        Opt-in companion to ``generate`` (whose defaults are
+        unchanged): where ``generate`` follows exact heard prefixes
+        via ``predict_next`` and so reproduces a taught line
+        verbatim, this path follows only attested *last-token*
+        transitions and searches -- depth-first, successors in
+        cross-source-first / first-seen / alphabetical order, at
+        most ``max_candidates`` per step and ``node_budget``
+        expansions -- for a complete line that was never stored
+        verbatim and whose path crosses from one eligible
+        hear()-taught source into another at a shared bridge token
+        (e.g. built "the telescope shows" then "north", attested
+        after "shows" in the compass line but never after that
+        exact prefix). Same source rules as ``compose`` /
+        ``predict_next`` / ``generate``: distinct eligible lines
+        only, respond() prompts and the brain's own lines excluded,
+        at least two sources overall.
+
+        Every built step is substrate-validated by driving the
+        prefix built so far plus the candidate token, one token at
+        a time in order, through the one unified pool (the same
+        ``_sequential_substrate_evidence`` machinery
+        ``predict_next`` uses; pool completion threshold
+        unchanged); only validated candidates are ever built on.
+        A complete novel crossing must additionally pass the bag
+        gate (``_substrate_evidence``: every token's stored
+        pattern covered at the same threshold), so the success
+        ``result["substrate"]`` is the both-gates evidence shape
+        ``compose`` returns. Steps record the exact prefix, the
+        chosen token, the bounded candidates at that step, the
+        transition's attesting sources, the step's sequential
+        evidence, and whether the step crossed into a new source;
+        ``result["crossing"]`` identifies the first crossing step
+        (bridge token, token, from/to sources). ``novel`` is
+        computed exactly as ``compose`` does (not in any stored
+        chat text, prompts and own speech included in the
+        exclusion) and a success here is novel by construction --
+        verbatim lines are never returned or relabelled.
+
+        Refusals return ``mode="no_novel_generation"``, empty
+        ``text`` and the deepest partial path as evidence:
+        ``too_few_sources`` / ``unknown_start`` drive nothing,
+        exactly like ``generate``; ``no_novel_crossing`` means the
+        bounded search was exhausted (every complete path was
+        verbatim, single-source or a dead end); ``max_tokens``
+        means paths reached the token bound without a novel
+        attested ending; ``node_budget`` means the expansion
+        budget ran out first. Bad ``start_token`` / bounds raise
+        ``ValueError`` before anything drives. Repeated tokens
+        may be built only where attested as a successor; the
+        ``max_tokens`` depth bound and ``node_budget`` guarantee
+        termination regardless.
+
+        Pure with respect to memory storage (versions/texts/
+        patterns unchanged; pool spike/drive counters move as
+        evidence and ``total_drive_spikes`` reconciles with the
+        pool's own drive counter delta). Honest boundary
+        unchanged: last-token attested transitions supply word
+        order and the crossing; sequential/bag drive use per-token
+        pool codes and prove each step fired and completed in
+        order -- not grammar or semantics.
+        """
+        for value, name in ((max_tokens, "max_tokens"),
+                            (max_candidates, "max_candidates"),
+                            (node_budget, "node_budget")):
+            if (not isinstance(value, int) or isinstance(value, bool)
+                    or value < 1):
+                raise ValueError(
+                    "%s must be a positive integer, got %r"
+                    % (name, value))
+        requested = None
+        if start_token is not None:
+            start_tokens = tokenize(str(start_token))
+            if len(start_tokens) != 1:
+                raise ValueError(
+                    "start_token must be exactly one token, got %r"
+                    % (start_token,))
+            requested = start_tokens[0]
+        sources = self._composition_sources()
+
+        def _no(reason, tokens=(), start="", steps=(), used=(),
+                tried=0, nodes=0, total=0):
+            substrate = self._empty_substrate_evidence()
+            substrate["candidates_tried"] = tried
+            substrate["total_drive_spikes"] = total
+            return {"text": "", "mode": "no_novel_generation",
+                    "reason": reason, "tokens": list(tokens),
+                    "start_token": start, "novel": False,
+                    "sources": [sources[i][0] for i in used],
+                    "source_indexes": list(used),
+                    "steps": list(steps), "crossing": None,
+                    "substrate": substrate,
+                    "candidates_tried": tried,
+                    "nodes_expanded": nodes,
+                    "total_drive_spikes": total}
+
+        if len(sources) < 2:
+            return _no("too_few_sources", start=requested or "")
+        starts = []
+        ends = set()
+        transitions = {}
+        order = 0
+        for idx, (_text, toks) in enumerate(sources):
+            if toks[0] not in starts:
+                starts.append(toks[0])
+            ends.add(toks[-1])
+            for a, b in zip(toks, toks[1:]):
+                nxt_map = transitions.setdefault(a, {})
+                if b not in nxt_map:
+                    nxt_map[b] = {"sources": set(), "order": order}
+                    order += 1
+                nxt_map[b]["sources"].add(idx)
+        if requested is not None and requested not in starts:
+            return _no("unknown_start", start=requested)
+        start = requested if requested is not None else starts[0]
+        stored_seqs = {tuple(tokenize(t))
+                       for t in self._stored_chat_texts()}
+
+        def successors(token, used):
+            def key(item):
+                _nxt, info = item
+                cross = 0 if (info["sources"] - used) else 1
+                return (cross, info["order"], _nxt)
+            ordered = sorted(transitions.get(token, {}).items(), key=key)
+            return ordered[:max_candidates]
+
+        def _ordered_used(steps):
+            ordered = []
+            for step in steps:
+                for i in step["source_indexes"]:
+                    if i not in ordered:
+                        ordered.append(i)
+            return ordered
+
+        candidates_tried = 0
+        total_drive_spikes = 0
+        nodes_expanded = 0
+        hit_bound = False
+        budget_exceeded = False
+        deepest_tokens = (start,)
+        deepest_steps = []
+        deepest_used = ()
+        stack = [((start,), [], frozenset())]
+        while stack:
+            tokens, steps, used = stack.pop()
+            nodes_expanded += 1
+            if nodes_expanded > node_budget:
+                budget_exceeded = True
+                break
+            if len(tokens) > len(deepest_tokens):
+                deepest_tokens = tokens
+                deepest_steps = steps
+                deepest_used = tuple(_ordered_used(steps))
+            if (len(tokens) >= 2 and tokens[-1] in ends
+                    and len(used) >= 2 and tokens not in stored_seqs):
+                bag = self._substrate_evidence(tokens)
+                total_drive_spikes += bag["drive_spikes"]
+                if bag["bag_validated"]:
+                    ordered = _ordered_used(steps)
+                    crossing = None
+                    seen_before = []
+                    for pos, step in enumerate(steps):
+                        new_srcs = [i for i in step["source_indexes"]
+                                    if i not in seen_before]
+                        if crossing is None and step["crossing"]:
+                            crossing = {
+                                "step_index": pos,
+                                "bridge_token": step["prefix_tokens"][-1],
+                                "token": step["token"],
+                                "from_source_indexes": list(seen_before),
+                                "from_sources": [sources[i][0]
+                                                 for i in seen_before],
+                                "to_source_indexes": new_srcs,
+                                "to_sources": [sources[i][0]
+                                               for i in new_srcs],
+                            }
+                        for i in step["source_indexes"]:
+                            if i not in seen_before:
+                                seen_before.append(i)
+                    bag["validated"] = True
+                    bag["sequential"] = steps[-1]["substrate"]
+                    bag["candidates_tried"] = candidates_tried
+                    bag["total_drive_spikes"] = total_drive_spikes
+                    return {"text": " ".join(tokens),
+                            "mode": "generated_novel",
+                            "reason": ("attested_transition_crossing_"
+                                       "substrate_validated"),
+                            "tokens": list(tokens),
+                            "start_token": start,
+                            "novel": tuple(tokens) not in stored_seqs,
+                            "sources": [sources[i][0] for i in ordered],
+                            "source_indexes": list(ordered),
+                            "steps": steps, "crossing": crossing,
+                            "substrate": bag,
+                            "candidates_tried": candidates_tried,
+                            "nodes_expanded": nodes_expanded,
+                            "total_drive_spikes": total_drive_spikes}
+            if len(tokens) >= max_tokens:
+                hit_bound = True
+                continue
+            bounded = successors(tokens[-1], used)
+            cand_tokens = [tok for tok, _info in bounded]
+            for nxt, info in reversed(bounded):
+                seq = self._sequential_substrate_evidence(
+                    list(tokens) + [nxt])
+                candidates_tried += 1
+                total_drive_spikes += seq["drive_spikes"]
+                if not seq["validated"]:
+                    continue
+                step_sources = sorted(info["sources"])
+                new_sources = sorted(set(step_sources) - set(used))
+                step = {
+                    "prefix": " ".join(tokens),
+                    "prefix_tokens": list(tokens),
+                    "token": nxt,
+                    "next_token": nxt,
+                    "sources": [sources[i][0] for i in step_sources],
+                    "source_indexes": step_sources,
+                    "candidates": list(cand_tokens),
+                    "candidates_tried": len(cand_tokens),
+                    "crossing": bool(used) and bool(new_sources),
+                    "new_source_indexes": new_sources,
+                    "substrate": seq,
+                }
+                stack.append((tokens + (nxt,), steps + [step],
+                              frozenset(set(used) | set(step_sources))))
+        if budget_exceeded:
+            reason = "node_budget"
+        elif hit_bound:
+            reason = "max_tokens"
+        else:
+            reason = "no_novel_crossing"
+        return _no(reason, tokens=deepest_tokens, start=start,
+                   steps=deepest_steps, used=deepest_used,
+                   tried=candidates_tried, nodes=nodes_expanded,
+                   total=total_drive_spikes)
 
     def say_generated(self, start_token=None,
                       max_tokens: int = 12) -> str:

@@ -83,7 +83,15 @@ next token until `predict_next` reports an attested end of line
 `result["steps"]`); `brain.say_generated()` speaks a generated
 line and stores it as its own speech, never twice. Greedy
 generation often reproduces a taught line verbatim and reports
-`novel=False` honestly then. In chat, a reply can also come from
+`novel=False` honestly then. Opt-in,
+`brain.generate_novel()` instead follows attested last-token
+transitions stepwise (every step sequential-validated in order
+through the unified pool, the final line also bag-validated) and
+returns only a never-stored line that crosses between sources at
+a shared bridge token (`mode="generated_novel"`, crossing and
+per-step evidence in the result), or an honest
+`no_novel_generation` refusal; default `generate()`/`say()`/
+`respond()` behaviour is unchanged. In chat, a reply can also come from
 this machinery: when composition and recall both fail but an
 incoming token is an attested start of a heard line, `respond()`
 generates stepwise from that start (`mode="generated"`, evidence
