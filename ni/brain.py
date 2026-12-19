@@ -443,8 +443,8 @@ class NIBrain:
     def respond(self, text: str, speaker: str = "user") -> dict:
         """One chat turn: recall from memory, talk back freely.
 
-        Replies may be composed, recalled whole, or generated
-        stepwise from an attested start (see
+        Replies may be composed, recalled whole, novel-crossed
+        or generated stepwise from an attested start (see
         ``TalkableBrain.respond``). Incoming turns are remembered
         (recall/sleep/background/novelty) but flagged out as
         fragment sources; teach lines with hear() for
@@ -509,8 +509,10 @@ class NIBrain:
                        node_budget: int = 10000) -> dict:
         """Generate a novel line crossing between hear()-taught sources.
 
-        Opt-in only; generate()/say()/respond()/compose() defaults
-        unchanged. Pure with respect to memory storage (sequential
+        generate()/say()/say_composed()/compose()/
+        predict_next() defaults unchanged; respond() uses it in
+        its fallback after composed/recall fail, before verbatim
+        generation. Pure with respect to memory storage (sequential
         + bag validation drive the unified pool -- counters move as
         evidence); see ``TalkableBrain.generate_novel``.
         """
@@ -523,6 +525,14 @@ class NIBrain:
         """Speak a stepwise-generated line ("" if it refuses)."""
         return self._talkable().say_generated(
             start_token=start_token, max_tokens=max_tokens)
+
+    def say_novel(self, start_token=None,
+                  max_tokens: int = 12, max_candidates: int = 4,
+                  node_budget: int = 10000) -> str:
+        """Speak a stepwise novel crossing ("" if it refuses)."""
+        return self._talkable().say_novel(
+            start_token=start_token, max_tokens=max_tokens,
+            max_candidates=max_candidates, node_budget=node_budget)
 
     def start_background_consolidation(self) -> dict:
         """Consolidate a memory snapshot in the background.

@@ -34,10 +34,13 @@ How the talkable layer works, honestly:
   the brain replies with that utterance (``mode="recall"``). If
   composed and recall both fail but an incoming token is an
   attested start of a hear()-taught source, the brain instead
-  builds its reply stepwise from that start through
-  ``generate`` (``mode="generated"``, full evidence in
+  builds its reply stepwise from that start: first through
+  ``generate_novel`` (``mode="generated_novel"``, full evidence
+  in ``result["generated_novel"]``) when a never-stored crossing
+  validates, otherwise through ``generate``
+  (``mode="generated"``, full evidence in
   ``result["generated"]``), still computed before the turn is
-  stored; a ``generate`` refusal falls through unchanged. In a
+  stored; either refusal falls through unchanged. In a
   freshly taught brain an attested-start cue normally recalls
   whole via its token link, so this path fires only in rarer
   states -- e.g. after the brain has said its own lines many
@@ -116,15 +119,19 @@ How the talkable layer works, honestly:
   never stored twice as own speech); ``generate`` itself stores
   nothing (spike/drive counters move as evidence only).
 
-- ``generate_novel(...)``: opt-in novel crossing generation.
+- ``generate_novel(...)`` / ``say_novel(...)``: novel crossing
+  generation.
   Following only attested last-token transitions (not exact
   prefixes), it stepwise builds -- every step sequential-validated
   in order through the unified pool, the complete line also
   bag-validated -- a never-stored line that crosses between two
   hear()-taught sources at a shared bridge token
   (``mode="generated_novel"``, crossing + per-step evidence in the
-  result), or an honest ``no_novel_generation``. Default
-  ``generate``/``say``/``respond`` behaviour is unchanged and
+  result), or an honest ``no_novel_generation``. ``respond``
+  uses this through its novel-reply fallback (after composed
+  and recall fail, before the verbatim ``generate`` reply);
+  ``say_novel`` speaks it on request. Default
+  ``generate``/``say`` behaviour is unchanged and
   verbatim lines are never relabelled novel.
 
 Honest boundary: this is fragment recombination over attested local
@@ -1022,8 +1029,9 @@ class TalkableBrain:
         proves each step fired and completed in order with
         per-token pool codes. Not grammar or semantics;
         ``say`` uses this through its generation-driven
-        volunteering path (see ``say``); ``respond`` uses this only
-        through its generated-reply path (see ``respond``).
+        volunteering path (see ``say``); ``respond`` uses this
+        through its generated-reply path when no novel crossing
+        validates first (see ``respond``).
         """
         if (not isinstance(max_tokens, int)
                 or isinstance(max_tokens, bool) or max_tokens < 1):
@@ -1107,7 +1115,7 @@ class TalkableBrain:
                        node_budget: int = 10000) -> dict:
         """Generate a novel stepwise line that crosses between sources.
 
-        Opt-in companion to ``generate`` (whose defaults are
+        Companion to ``generate`` (whose defaults are
         unchanged): where ``generate`` follows exact heard prefixes
         via ``predict_next`` and so reproduces a taught line
         verbatim, this path follows only attested *last-token*
@@ -1367,6 +1375,35 @@ class TalkableBrain:
         self.hear(result["text"], speaker=self.name)
         return result["text"]
 
+    def say_novel(self, start_token=None,
+                  max_tokens: int = 12, max_candidates: int = 4,
+                  node_budget: int = 10000) -> str:
+        """Speak a stepwise novel crossing, if one validates.
+
+        Mirrors ``say_generated`` for the ``generate_novel`` path:
+        on success the never-stored crossed line is heard by the
+        brain itself (speaker = the brain), stored as its own
+        speech and excluded as a future fragment source. When
+        novel generation refuses (too few sources, unknown start,
+        no crossing, bounds), returns "" and stores nothing.
+        ``generate_novel`` never returns a stored text, so a
+        repeat call cannot duplicate the same crossing -- it
+        either surfaces a further distinct crossing from the same
+        start or honestly refuses with "".
+        """
+        result = self.generate_novel(
+            start_token=start_token, max_tokens=max_tokens,
+            max_candidates=max_candidates, node_budget=node_budget)
+        if not result["text"]:
+            return ""
+        own_texts = {m.content["text"]
+                     for m in self._chat_memories()
+                     if m.content.get("speaker") == self.name}
+        if result["text"] in own_texts:
+            return ""
+        self.hear(result["text"], speaker=self.name)
+        return result["text"]
+
     # -- talking back ---------------------------------------------------------
 
     def respond(self, text: str, speaker: str = "user") -> dict:
@@ -1380,19 +1417,29 @@ class TalkableBrain:
         ``fragment_source=False`` (recall, sleep, background replay
         and novelty keep it; the fragment-source APIs exclude it --
         teach lines with ``hear()`` for those), then the reply --
-        composed from fragments, recalled whole, generated
-        stepwise, or spontaneously chosen -- is spoken and stored
+        composed from fragments, recalled whole, novel-crossed
+        or generated stepwise, or spontaneously chosen -- is
+        spoken and stored
         as the brain's own utterance.
 
-        The generation check runs only when composition and recall
-        both failed: it seeds ``generate`` (``max_tokens=12``) with
-        the first incoming token that is an attested start of an
-        eligible hear()-taught source. Only a successful
-        ``generate`` becomes a reply (``mode="generated"``, its
-        full evidence in ``result["generated"]``, ``cue_token``
-        the seed); any honest refusal falls through to the
-        spontaneous/no_memory behaviour unchanged. Generation is
-        still greedy over attested transitions in hear()-taught
+        The generation checks run only when composition and recall
+        both failed: they seed with the first incoming token that
+        is an attested start of an eligible hear()-taught source.
+        A never-stored crossing is tried first (``generate_novel``,
+        ``max_tokens=12``): only a successful novel crossing
+        becomes a ``mode="generated_novel"`` reply (its full
+        evidence, crossing included, in
+        ``result["generated_novel"]``, ``cue_token`` the seed,
+        ``novel`` True by construction). Otherwise ``generate``
+        (``max_tokens=12``) is tried exactly as before: only a
+        successful ``generate`` becomes a ``mode="generated"``
+        reply (evidence in ``result["generated"]``); any honest
+        refusal of either falls through to the
+        spontaneous/no_memory behaviour unchanged. In a freshly
+        taught brain attested-start cues still recall or compose
+        first, so this fires only in rarer states (e.g. after the
+        brain has said its own lines many times). Generation is
+        still following attested transitions in hear()-taught
         lines, not grammar or semantics, and a proven generated
         line may reproduce a taught line verbatim (``novel`` in
         the evidence then reports False).
@@ -1408,14 +1455,17 @@ class TalkableBrain:
                     if heard_text else None)
         hit, cue_token = (None, None)
         generated = None
+        generated_novel = None
         if composed is None:
             hit, cue_token = self._recall_by_tokens(input_tokens)
         if composed is None and hit is None and heard_text:
-            # Generation path, pre-hear like composed/recall: seed
-            # stepwise generation with the first incoming token
-            # that is an attested start of an eligible source.
-            # Only a successful generate() becomes the reply; any
-            # honest refusal falls through to spontaneous below.
+            # Generation paths, pre-hear like composed/recall: seed
+            # with the first incoming token that is an attested
+            # start of an eligible source. A never-stored novel
+            # crossing is tried first; only when it honestly
+            # refuses does the stepwise verbatim generation run,
+            # exactly as before. Any refusal of both falls through
+            # to spontaneous below.
             starts = []
             for _text, toks in self._composition_sources():
                 if toks[0] not in starts:
@@ -1423,9 +1473,14 @@ class TalkableBrain:
             seed = next((tok for tok in input_tokens
                          if tok in starts), None)
             if seed is not None:
-                attempt = self.generate(seed, max_tokens=12)
-                if attempt["mode"] == "generated":
-                    generated = attempt
+                novel_attempt = self.generate_novel(
+                    seed, max_tokens=12)
+                if novel_attempt["mode"] == "generated_novel":
+                    generated_novel = novel_attempt
+                else:
+                    attempt = self.generate(seed, max_tokens=12)
+                    if attempt["mode"] == "generated":
+                        generated = attempt
         if heard_text:
             self.hear(heard_text, speaker=speaker,
                       _fragment_source=False)
@@ -1434,6 +1489,7 @@ class TalkableBrain:
         recalled = None
         composed_reply = None
         generated_reply = None
+        generated_novel_reply = None
         if composed is not None:
             reply = composed["text"]
             mode = "composed"
@@ -1444,6 +1500,11 @@ class TalkableBrain:
             mode = "recall"
             recalled = {"speaker": hit.content.get("speaker"),
                         "text": reply, "cue_token": cue_token}
+        elif generated_novel is not None:
+            reply = generated_novel["text"]
+            mode = "generated_novel"
+            cue_token = generated_novel["start_token"]
+            generated_novel_reply = generated_novel
         elif generated is not None:
             reply = generated["text"]
             mode = "generated"
@@ -1469,6 +1530,7 @@ class TalkableBrain:
             "recalled": recalled,
             "composed": composed_reply,
             "generated": generated_reply,
+            "generated_novel": generated_novel_reply,
             "swap": swap,
             "versions": self.memory.memory_versions(),
             "turn": self.turn_count,
