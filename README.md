@@ -92,7 +92,12 @@ memory; any generation refusal falls through exactly as before.
 That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
-`say()` still volunteers whole remembered utterances.
+`say()` itself is generation-driven too: its emotional-weight /
+strength pick chooses the seed, and when the picked line is an
+eligible hear()-taught source the spoken line is built stepwise
+by `generate()` (falling back to the whole picked utterance on
+any refusal -- own speech, respond() prompts, single-source
+brains and over-long lines keep the old whole-utterance path).
 
 Chat stays responsive during consolidation
 (`ni/memory/versioned.py`): every experience is appended to the log
