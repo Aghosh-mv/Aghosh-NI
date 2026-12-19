@@ -443,9 +443,12 @@ class NIBrain:
     def respond(self, text: str, speaker: str = "user") -> dict:
         """One chat turn: recall from memory, talk back freely.
 
-        Incoming turns are remembered (recall/sleep/background/
-        novelty) but flagged out as fragment sources; teach lines
-        with hear() for compose()/predict_next()/generate().
+        Replies may be composed, recalled whole, or generated
+        stepwise from an attested start (see
+        ``TalkableBrain.respond``). Incoming turns are remembered
+        (recall/sleep/background/novelty) but flagged out as
+        fragment sources; teach lines with hear() for
+        compose()/predict_next()/generate().
         """
         return self._talkable().respond(text, speaker=speaker)
 

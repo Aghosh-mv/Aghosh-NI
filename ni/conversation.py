@@ -32,7 +32,19 @@ How the talkable layer works, honestly:
   Only the main memory is flagged; its per-word token links are
   unchanged, so one-word recall of the turn behaves as before. If a word completes,
   the brain replies with that utterance (``mode="recall"``). If
-  nothing completes -- a stranger word -- it
+  composed and recall both fail but an incoming token is an
+  attested start of a hear()-taught source, the brain instead
+  builds its reply stepwise from that start through
+  ``generate`` (``mode="generated"``, full evidence in
+  ``result["generated"]``), still computed before the turn is
+  stored; a ``generate`` refusal falls through unchanged. In a
+  freshly taught brain an attested-start cue normally recalls
+  whole via its token link, so this path fires only in rarer
+  states -- e.g. after the brain has said its own lines many
+  times, pool completion can land on its own speech (which
+  recall excludes) and leave recall empty while generation from
+  the same start still validates. If nothing completes -- a
+  stranger word -- it
   says something else it remembers (``mode="spontaneous"``), or stays
   silent (``mode="no_memory"``) when it has heard nothing yet. It
   never invents a false recall for a stranger.
@@ -962,7 +974,8 @@ class TalkableBrain:
         which tokens may follow what, and sequential drive only
         proves each step fired and completed in order with
         per-token pool codes. Not grammar or semantics;
-        ``respond``/``say`` are unchanged.
+        ``say`` is unchanged; ``respond`` uses this only through
+        its generated-reply path (see ``respond``).
         """
         if (not isinstance(max_tokens, int)
                 or isinstance(max_tokens, bool) or max_tokens < 1):
@@ -1072,14 +1085,28 @@ class TalkableBrain:
 
         Order matters: a finished background consolidation is swapped
         in first (between turns), the multi-source composition
-        check and recall both run against *previous* memories,
-        then your utterance is stored as a remembered conversation
-        turn flagged ``fragment_source=False`` (recall, sleep,
-        background replay and novelty keep it; the fragment-source
-        APIs exclude it -- teach lines with ``hear()`` for those),
-        then the reply -- composed from fragments, recalled whole,
-        or spontaneously chosen -- is spoken and stored as the
-        brain's own utterance.
+        check, recall and the generation check all run against
+        *previous* memories, then your utterance is stored as a
+        remembered conversation turn flagged
+        ``fragment_source=False`` (recall, sleep, background replay
+        and novelty keep it; the fragment-source APIs exclude it --
+        teach lines with ``hear()`` for those), then the reply --
+        composed from fragments, recalled whole, generated
+        stepwise, or spontaneously chosen -- is spoken and stored
+        as the brain's own utterance.
+
+        The generation check runs only when composition and recall
+        both failed: it seeds ``generate`` (``max_tokens=12``) with
+        the first incoming token that is an attested start of an
+        eligible hear()-taught source. Only a successful
+        ``generate`` becomes a reply (``mode="generated"``, its
+        full evidence in ``result["generated"]``, ``cue_token``
+        the seed); any honest refusal falls through to the
+        spontaneous/no_memory behaviour unchanged. Generation is
+        still greedy over attested transitions in hear()-taught
+        lines, not grammar or semantics, and a proven generated
+        line may reproduce a taught line verbatim (``novel`` in
+        the evidence then reports False).
         """
         swap = self._between_turns()
         heard_text = str(text).strip()
@@ -1091,8 +1118,25 @@ class TalkableBrain:
         composed = (self._multi_source_composition(input_tokens)
                     if heard_text else None)
         hit, cue_token = (None, None)
+        generated = None
         if composed is None:
             hit, cue_token = self._recall_by_tokens(input_tokens)
+        if composed is None and hit is None and heard_text:
+            # Generation path, pre-hear like composed/recall: seed
+            # stepwise generation with the first incoming token
+            # that is an attested start of an eligible source.
+            # Only a successful generate() becomes the reply; any
+            # honest refusal falls through to spontaneous below.
+            starts = []
+            for _text, toks in self._composition_sources():
+                if toks[0] not in starts:
+                    starts.append(toks[0])
+            seed = next((tok for tok in input_tokens
+                         if tok in starts), None)
+            if seed is not None:
+                attempt = self.generate(seed, max_tokens=12)
+                if attempt["mode"] == "generated":
+                    generated = attempt
         if heard_text:
             self.hear(heard_text, speaker=speaker,
                       _fragment_source=False)
@@ -1100,6 +1144,7 @@ class TalkableBrain:
 
         recalled = None
         composed_reply = None
+        generated_reply = None
         if composed is not None:
             reply = composed["text"]
             mode = "composed"
@@ -1110,6 +1155,11 @@ class TalkableBrain:
             mode = "recall"
             recalled = {"speaker": hit.content.get("speaker"),
                         "text": reply, "cue_token": cue_token}
+        elif generated is not None:
+            reply = generated["text"]
+            mode = "generated"
+            cue_token = generated["start_token"]
+            generated_reply = generated
         else:
             pick = self._spontaneous_pick(exclude_texts={heard_text})
             if pick is not None:
@@ -1129,6 +1179,7 @@ class TalkableBrain:
             "cue_token": cue_token,
             "recalled": recalled,
             "composed": composed_reply,
+            "generated": generated_reply,
             "swap": swap,
             "versions": self.memory.memory_versions(),
             "turn": self.turn_count,

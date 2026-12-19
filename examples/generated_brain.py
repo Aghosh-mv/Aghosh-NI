@@ -43,7 +43,9 @@ Honest boundary: attested transitions still supply which tokens
 may follow what; the sequential pool drive proves each step
 fired and completed in order with per-token pool codes. This is
 greedy stepwise generation over attested transitions, not
-grammar or semantics, and ``say()``/``respond()`` are unchanged.
+grammar or semantics, and ``say()`` is unchanged. Chat
+``respond()`` can also generate a reply this way when composed
+and recall both fail (see tests/test_generation_replies.py).
 See ni/conversation.py.
 """
 
