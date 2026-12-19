@@ -51,7 +51,16 @@ How the talkable layer works, honestly:
 - ``say()``: the brain volunteers an utterance from its own memory,
   weighted by emotional weight / strength, and hears itself say it.
   This is the "talks back freely, whatever it likes" path: selection
-  from living memory, not a scripted answer table.
+  from living memory, not a scripted answer table. The weighted
+  pick chooses the seed: when the picked utterance is an eligible
+  hear()-taught fragment source within the generation bound, the
+  spoken line is built stepwise through ``generate`` from the
+  pick's first token (greedy first-validated, so a pick sharing
+  its start token with an earlier-taught line surfaces that
+  earlier line, exactly as ``say_generated(seed)`` already does);
+  every other case -- own speech, respond() prompts, too few
+  sources, over-long picks, any generation refusal -- falls back
+  to speaking the whole picked utterance unchanged.
 
 - ``compose(cue_token=None)`` / ``say_composed(cue_token=None)``:
   fragment composition. The composer reads the distinct
@@ -279,19 +288,46 @@ class TalkableBrain:
     def say(self) -> str:
         """Volunteer something from memory, whatever comes to mind.
 
-        Weighted by emotional weight / strength. Returns "" when the
-        brain has heard nothing yet -- silence, not confabulation.
-        What it says is then heard by the brain itself (speaker = the
-        brain), so its own words become memories too. Composition
-        is the separate ``say_composed`` path; ``say`` deliberately
-        stays whole-utterance selection.
+        The weighted spontaneous pick (emotional weight / strength)
+        chooses what comes to mind. When that picked utterance is
+        an eligible hear()-taught fragment source of at most
+        ``max_tokens=12`` tokens, the line actually spoken is built
+        stepwise: the existing ``generate`` is seeded with the
+        pick's first token and reuses its per-step ``predict_next``
+        substrate validation (no duplicated drive logic, pool
+        completion threshold unchanged). Greedy generation from a
+        seed is deterministic, so a pick whose start token is
+        shared with an earlier-taught line surfaces that earlier
+        line instead -- exactly what ``say_generated(seed)``
+        already does today; with distinct starts the generated
+        line reproduces the pick verbatim.
+
+        Every other case falls back to speaking the whole picked
+        utterance unchanged: an empty brain (returns "" --
+        silence, not confabulation), fewer than two eligible
+        sources, a pick whose text is not an eligible source (the
+        brain's own novel speech, a ``respond()`` turn flagged out
+        of fragment sources), a pick longer than 12 tokens, or any
+        honest ``generate`` refusal. What it says is then heard by
+        the brain itself (speaker = the brain), so its own words
+        become memories too; repeats are stored again each time,
+        unlike the once-only ``say_generated`` path. Composition
+        is still the separate ``say_composed`` path.
         """
         pick = self._spontaneous_pick()
         if pick is None:
             return ""
         text = pick.content["text"]
-        self.hear(text, speaker=self.name)
-        return text
+        chosen = text
+        toks = tokenize(text)
+        if toks and len(toks) <= 12:
+            eligible = {src for src, _ in self._composition_sources()}
+            if text in eligible:
+                attempt = self.generate(toks[0], max_tokens=12)
+                if attempt["mode"] == "generated":
+                    chosen = attempt["text"]
+        self.hear(chosen, speaker=self.name)
+        return chosen
 
     # -- fragment composition (novel utterances from learned parts) ------
     #
@@ -974,8 +1010,9 @@ class TalkableBrain:
         which tokens may follow what, and sequential drive only
         proves each step fired and completed in order with
         per-token pool codes. Not grammar or semantics;
-        ``say`` is unchanged; ``respond`` uses this only through
-        its generated-reply path (see ``respond``).
+        ``say`` uses this through its generation-driven
+        volunteering path (see ``say``); ``respond`` uses this only
+        through its generated-reply path (see ``respond``).
         """
         if (not isinstance(max_tokens, int)
                 or isinstance(max_tokens, bool) or max_tokens < 1):
