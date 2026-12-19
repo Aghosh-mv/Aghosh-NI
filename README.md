@@ -83,20 +83,24 @@ next token until `predict_next` reports an attested end of line
 `result["steps"]`); `brain.say_generated()` speaks a generated
 line and stores it as its own speech, never twice. Greedy
 generation often reproduces a taught line verbatim and reports
-`novel=False` honestly then. Opt-in,
+`novel=False` honestly then.
 `brain.generate_novel()` instead follows attested last-token
 transitions stepwise (every step sequential-validated in order
 through the unified pool, the final line also bag-validated) and
 returns only a never-stored line that crosses between sources at
 a shared bridge token (`mode="generated_novel"`, crossing and
 per-step evidence in the result), or an honest
-`no_novel_generation` refusal; default `generate()`/`say()`/
-`respond()` behaviour is unchanged. In chat, a reply can also come from
-this machinery: when composition and recall both fail but an
-incoming token is an attested start of a heard line, `respond()`
-generates stepwise from that start (`mode="generated"`, evidence
-in `result["generated"]`) before falling back to a spontaneous
-memory; any generation refusal falls through exactly as before.
+`no_novel_generation` refusal; default `generate()`/`say()`
+behaviour is unchanged, and `brain.say_novel()` speaks a novel
+crossing on request (stored once as own speech, like
+`say_generated()`). In chat, a reply can also come from this
+machinery: when composition and recall both fail but an incoming
+token is an attested start of a heard line, `respond()` first
+tries a never-stored crossing (`mode="generated_novel"`, evidence
+in `result["generated_novel"]`) and otherwise generates stepwise
+from that start (`mode="generated"`, evidence in
+`result["generated"]`) before falling back to a spontaneous
+memory; any refusal of both falls through exactly as before.
 That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
