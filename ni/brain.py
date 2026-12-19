@@ -477,6 +477,24 @@ class NIBrain:
         return self._talkable().predict_next(
             prefix=prefix, max_candidates=max_candidates)
 
+    def generate(self, start_token=None, max_tokens: int = 12) -> dict:
+        """Generate a whole line token by token from a start token.
+
+        Pure with respect to memory storage (each step's
+        ``predict_next`` sequential validation drives the unified
+        pool -- spike/drive counters move as evidence in
+        ``result["steps"]``); see ``TalkableBrain.generate`` for
+        the honest operational definition and limits.
+        """
+        return self._talkable().generate(
+            start_token=start_token, max_tokens=max_tokens)
+
+    def say_generated(self, start_token=None,
+                      max_tokens: int = 12) -> str:
+        """Speak a stepwise-generated line ("" if it refuses)."""
+        return self._talkable().say_generated(
+            start_token=start_token, max_tokens=max_tokens)
+
     def start_background_consolidation(self) -> dict:
         """Consolidate a memory snapshot in the background.
 
