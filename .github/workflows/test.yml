@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Pinned, not ubuntu-latest: on newer images (24.04/26.04)
+    # actions/setup-python has no 3.9 build, so the 3.9 job died
+    # at setup and no tests ever ran. ubuntu-22.04 still offers
+    # 3.9, and the project claims requires-python >=3.9.
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test runner
+        run: pip install pytest
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Run demo
+        run: python examples/first_brain.py
