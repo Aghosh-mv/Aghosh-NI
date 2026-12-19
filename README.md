@@ -83,7 +83,13 @@ next token until `predict_next` reports an attested end of line
 `result["steps"]`); `brain.say_generated()` speaks a generated
 line and stores it as its own speech, never twice. Greedy
 generation often reproduces a taught line verbatim and reports
-`novel=False` honestly then. That is
+`novel=False` honestly then. In chat, a reply can also come from
+this machinery: when composition and recall both fail but an
+incoming token is an attested start of a heard line, `respond()`
+generates stepwise from that start (`mode="generated"`, evidence
+in `result["generated"]`) before falling back to a spontaneous
+memory; any generation refusal falls through exactly as before.
+That is
 fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
 `say()` still volunteers whole remembered utterances.
