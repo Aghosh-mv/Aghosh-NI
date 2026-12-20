@@ -7,13 +7,19 @@ sets, disjoint lines, stranger/false cues, after sleep,
 exhausted-seed states, and own-speech-blocked respond() states)
 measured:
 
-- every canonical true substrate overlap is exactly 1.0, except
-  one predict_next step on the disjoint zebra line at 0.978261
-  (``predict_next("zebra stripes")`` -> "glow");
+- every canonical true substrate overlap on the surfaces swept
+  here is exactly 1.0, except one predict_next step on the
+  disjoint zebra line at 0.978261
+  (``predict_next("zebra stripes")`` -> "glow") -- pair-coded
+  sequential steps shipped later measure a 0.95082 true minimum
+  on the distinct-start correct line, still far above 0.35;
 - invented-token evidence overlaps are 0.0 (a token with no
-  stored token-link pattern), while wrong-order attested tokens
-  still overlap 1.0 per token -- order comes from attested
-  transitions, not from the substrate (unchanged honest limit);
+  stored token-link pattern); wrong-order attested tokens
+  overlap 1.0 only at the token-scored first step and 0.0 at
+  every pair-coded step after it, since pair-coded storage
+  shipped after this sweep (see
+  tests/test_order_sensitivity.py) -- attested transitions
+  still supply which tokens may follow what;
 - pool partial-cue raw scores are 1.0 for true cues and 0.0 for
   a stranger cue at every threshold (the stranger is stopped by
   the min_cue_overlap guard / no eligible entry, not by the
@@ -37,7 +43,8 @@ reads dynamically) and restoring it afterwards, the pattern
 existing substrate tests already use.
 
 Honest boundary unchanged: attested-transition recombination
-with per-token pool codes, not grammar or semantics; drives
+with pair-coded sequential steps after the first (the bag gate
+remains per-token), not grammar or semantics; drives
 and other pool parameters remain hand-tuned.
 """
 
@@ -205,7 +212,7 @@ class TestThresholdFalseSide(unittest.TestCase):
         tb = _taught([TEL, COMP_THE])
         seq = tb._sequential_substrate_evidence(["zebra", "shows"])
         self.assertEqual([s["overlap"] for s in seq["steps"]],
-                         [0.0, 1.0])
+                         [0.0, 0.0])
         self.assertFalse(seq["validated"])  # at the 0.35 default
 
         at_zero = _at(
@@ -220,16 +227,18 @@ class TestThresholdFalseSide(unittest.TestCase):
         self.assertEqual(bag["token_overlaps"]["qqqv"], 0.0)
         self.assertFalse(bag["validated"])
 
-    def test_wrong_order_attested_tokens_still_overlap_one(self):
-        # Per-token codes cannot judge order; attested transitions
-        # supply the order constraint in the public surfaces.
-        # Pinned so the threshold is never credited with grammar.
+    def test_wrong_order_attested_tokens_fail_pair_steps(self):
+        # Pair-coded steps judge adjacency: the token-scored
+        # first step still completes, every later wrong-order
+        # step scores 0.0. Pinned so the threshold is never
+        # credited with grammar -- pair patterns attest
+        # adjacency only.
         tb = _taught([TEL, COMP_THE])
         seq = tb._sequential_substrate_evidence(
             ["north", "shows", "the"])
         self.assertEqual([s["overlap"] for s in seq["steps"]],
-                         [1.0, 1.0, 1.0])
-        self.assertTrue(seq["validated"])
+                         [1.0, 0.0, 0.0])
+        self.assertFalse(seq["validated"])
 
 
 if __name__ == "__main__":

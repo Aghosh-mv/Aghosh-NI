@@ -9,4 +9,4 @@ from .brain import NIBrain
 from .conversation import TalkableBrain
 
 __all__ = ["NIBrain", "TalkableBrain"]
-__version__ = "0.14.1"
+__version__ = "0.15.0"

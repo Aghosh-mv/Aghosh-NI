@@ -206,7 +206,8 @@ counters in its blast radius -- so order stays enforced by
 attested contiguous transitions in candidate search
 (predict_next on a wrong-order prefix honestly refuses
 unknown_prefix) while substrate evidence reports per-token
-completion in the order driven. Pins:
+completion in the order driven (superseded for steps after the
+first by pair-coded storage below). Pins:
 `tests/test_order_sensitivity.py`.
 
 Other pool thresholds (probe-first sweep on the same machine;
@@ -230,7 +231,8 @@ chosen lines, refusals and verdicts are identical for every value
 in [0.0, 0.34] -- 0.12 sits inside that plateau -- with first flips
 for distinct-start predict_next between 0.34 and 0.4, disjoint
 predict_next between 0.4 and 0.5, and shared-start surfaces
-between 0.5 and 0.65. No value strictly improves separation:
+between 0.5 and 0.65 (these flip points moved up when pair-coded
+sequential cues shipped; see below). No value strictly improves separation:
 invented tokens and the disjoint crossing token score 0.0 at every
 setting, and false first-step propagation scores fresh (max
 0.18-0.27) already exceed 0.12, so top-k ranking by score against
@@ -259,8 +261,48 @@ identical on probed surfaces; the demos print the counters).
 Replacing the token links with prev-coded links instead keeps the
 entry count but drops one-word cue ratios from the pinned
 0.340425... to 0.25-0.271186 -- exactly on the 0.25 stranger-guard
-boundary for some tokens. So the separator exists only with a
-storage/replay/counter rewrite whose blast radius breaks the exact
-evidence pins above; this chunk ships the probe pins and the
-redesign scope, no code or default change. Pins:
-`tests/test_transition_coded_probe.py`.
+boundary for some tokens. That chunk shipped the probe pins only.
+
+Pair-coded storage shipped (version 0.15.0): the probe above is
+now the shipped sequential substrate. `hear()` stores one
+{"speaker", "prev", "token", "text"} pair pattern per attested
+adjacency (`prev=""` at line start) alongside the unchanged token
+links -- but only for eligible fragment sources: `respond()`
+prompts (`_fragment_source=False`) and the brain's own speech
+store no pair patterns, so a prompt-only or own-speech-only
+adjacency can never become pair evidence, and
+`_composition_sources` eligibility/prompt hygiene is unchanged.
+Sequential step 0 stays token-cued and token-scored (a lone first
+token has no predecessor to test; mid-line fragment prefixes still
+work); every later step cues {"prev", "token"} and scores only
+pair patterns from eligible sources, so wrong-order and
+unattested-adjacency steps score exactly 0.0 on the substrate
+itself while correct and crossing steps validate at the unchanged
+0.35 (fresh distinct minimum 0.95082, the same after sleep;
+own-speech-blocked minimum 0.746032 by the hear-own-speech loop).
+Spoken lines/modes on the canonical one-shot surfaces are identical
+to the pre-change brain (all seven demo sections: 251 lines before
+and after, every spoken mode/text/cue unchanged, 38 changed lines
+all counters, versions, spikes or overlaps). The one longitudinal
+exception is the repeated single-start `respond()` sequence: its
+own-speech blocking flip moves from the fifth "a" turn to the eighth
+(seven verbatim recalls first, because user-line pair patterns also
+answer a token cue; same crossing, sources and gates at the flip).
+The intentional evidence moves are exactly the
+probe's measured blast radius: distinct teach 10 -> 18 patterns,
+11,304 -> 20,572 synapses, 3,003 -> 5,421 teach drive spikes, sleep
+replay 10 -> 18 patterns with 51,260 strengthenings, sequential
+steps gain a `prev_token` field, and a token-only cue covers 16/60
+of a pair pattern where token-link ratios stay 16/47 (`complete()`
+picks the best pattern, so the `min_cue_overlap` margin is
+unchanged). Propagation first-flips move up with pair cues
+(distinct-start predict flips between 0.65 and 0.8; shared-start
+and disjoint surfaces hold even at 1.01 because pair cues
+self-cover at least 0.35 with no propagation, and the composed
+`respond()` flip now comes from `completion_threshold` 1.01).
+Pins: `tests/test_pair_coded_storage.py`, with re-derived pins in
+`tests/test_order_sensitivity.py`, `tests/test_threshold_sweep.py`,
+`tests/test_other_thresholds.py`, `tests/test_transition_coded_probe.py`
+and the turn-eight timing pin in `tests/test_generation_replies.py`.
+Still attested adjacency,
+not grammar or semantics; the bag gate remains per-token.

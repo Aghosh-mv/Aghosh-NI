@@ -1,55 +1,38 @@
-"""Pins for substrate order-blindness (probe-first; no behaviour change).
+"""Pins for pair-coded substrate order sensitivity (shipped).
 
-PR #19 pinned one case: wrong-order attested tokens
-``["north", "shows", "the"]`` overlap ``[1.0, 1.0, 1.0]`` per step.
-This chunk probed whether any honest sequence-sensitive substrate
-evidence could separate correct order from wrong order, across
-fresh distinct-start, shared-start and disjoint brains, after
-sleep, and in an own-speech-blocked state. Measured per-step
-overlaps for correct verbatim lines, correct novel crossings,
-wrong-order permutations and unattested adjacencies of attested
-tokens, under the current per-token cue and under probe variants
-(cumulative-bag cue, completed-set carryover cue, chained
-carryover, pair-bag cue, source-coherent carryover overlap, and
-sequential temporal spiking overlap):
+PR #20 pinned that substrate validation was order-blind with
+per-token pool codes: every attested token overlapped 1.0 per
+step in every order, and order was enforced only by attested
+transitions in candidate search. PR #22 probed transition-coded
+storage in simulation (pair patterns ``{"speaker", "prev",
+"token", "text"}`` separate correct from wrong-order/unattested
+at the unchanged 0.35 threshold) and declined to ship it because
+shipping rewrites hear() storage, sleep replay and pinned
+counters. This chunk ships that pair-coded storage (version
+0.15.0), with two delimiters measured in the probe:
 
-- every attested token scores 1.0 per step in every order under
-  every variant above, in every state probed (the lone exceptions
-  are dips to 0.978261-0.978723 that also occur on correct lines,
-  and the disjoint zebra line's known 0.978261 minimum); no
-  variant separates the classes at any threshold that keeps
-  proven correct lines validated;
-- invented tokens still score 0.0 -- the substrate gates token
-  existence/completion, not order.
+- pair patterns are stored only for eligible fragment sources:
+  respond() prompts and the brain's own speech store no pair
+  patterns, so prompt-only/own-speech-only adjacencies never
+  attest a step (pinned in tests/test_pair_coded_storage.py);
+- sequential step 0 keeps the token cue and best token-link
+  scoring (a lone first token has no predecessor in the
+  candidate to test -- mid-line fragment prefixes still work),
+  while every step after the first cues ``{"prev", "token"}``
+  and scores only pair patterns from eligible sources.
 
-Why, structurally (code-read and probe-confirmed): token-link
-patterns are per-field winner sets for ``{"speaker", "token",
-"text"}`` -- there is no position, previous-token or next-token
-field to encode order into (pinned below). Hebbian learning
-strengthens every pair inside a pattern symmetrically and pool
-synapse plasticity is locked during readout, so completion
-(``_propagate``) is a function of the cue *set* only: permuting
-the sequence cannot change any completed set. Sequential
-evidence drives each token's code alone, resetting the cue per
-step, and the scored completed set deliberately ignores driven
-spike state. The spiking network does carry temporal state
-across steps (potentials, recently-spiked window), but the
-temporal-spiking probe saturated at 1.0 in every order too.
-
-The only route to substrate-carried order would be storing
-transition/position-coded patterns, which rewrites what
-``hear`` stores, global pool weights, sleep/background replay
-and many pinned spike counters -- a redesign, not the smallest
-change, and unsafe to verify landing-perfect here. So this
-ships tests/docs only: order is enforced where it has always
-been enforced, by attested contiguous transitions in candidate
-search (``predict_next("rings shows")`` -> ``unknown_prefix``),
-while substrate evidence honestly reports per-token completion
-in whatever order it is driven. Version stays 0.14.1: no
-behaviour or evidence shape changes.
-
-Honest boundary unchanged: attested-transition recombination
-with per-token pool codes, not grammar or semantics.
+Measured shipped behaviour on canonical fresh brains
+(distinct-start, shared-start, disjoint; after sleep; and in an
+own-speech-blocked state): correct verbatim lines and novel
+crossings validate (fresh distinct minimum 0.95082; blocked-state
+minimum 0.746032 under the hear-own-speech loop below), every
+wrong-order or unattested-adjacency step after the first scores
+exactly 0.0, and invented tokens still refuse. Step 0 remains
+token-scored by design, so a reversed line passes step 0 and
+fails every later step. The bag gate remains per-token; pair
+coding makes the sequential substrate gate itself
+order-sensitive. Honest boundary unchanged: attested adjacency,
+not grammar or semantics.
 """
 
 import unittest
@@ -59,6 +42,7 @@ from ni.conversation import TalkableBrain
 TEL = "the telescope shows rings"
 COMP_THE = "the compass shows north"
 ACOMP = "a compass shows north"
+TEL_NORTH = "the telescope shows north"
 ZEBRA = "zebra stripes glow"
 
 REVERSED_TEL = ["rings", "shows", "telescope", "the"]
@@ -85,29 +69,36 @@ def _own_many(tb, n=30):
         tb.hear(texts[i % len(texts)], speaker=tb.name)
 
 
-class TestSubstrateIsOrderBlind(unittest.TestCase):
+class TestSubstrateIsPairSensitive(unittest.TestCase):
 
-    def test_wrong_order_attested_tokens_validate_per_token(self):
+    def test_wrong_order_attested_tokens_fail_after_first_step(self):
         tb = _taught([ACOMP, TEL])
-        for toks in (REVERSED_TEL, NST, ["rings", "shows", "telescope", "the"]):
-            validated, overlaps = _seq(tb, toks)
-            self.assertTrue(validated, toks)
-            self.assertEqual(overlaps, [1.0] * len(toks), toks)
+        validated, overlaps = _seq(tb, REVERSED_TEL)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0, 0.0])
+        validated, overlaps = _seq(tb, NST)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [0.979167, 0.0, 0.0])
 
-    def test_unattested_adjacency_validates_but_invented_token_fails(self):
+    def test_unattested_adjacency_fails_crossing_passes_invented_refuses(self):
         tb = _taught([ACOMP, TEL])
-        # Attested tokens in an unattested adjacency still complete.
         for toks in (["telescope", "north"], ["north", "the", "rings"]):
             validated, overlaps = _seq(tb, toks)
-            self.assertTrue(validated, toks)
-            self.assertEqual(overlaps, [1.0] * len(toks), toks)
+            self.assertFalse(validated, toks)
+            self.assertEqual(overlaps[1:], [0.0] * (len(toks) - 1), toks)
+        validated, overlaps = _seq(tb, TEL_NORTH.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps, [1.0, 1.0, 1.0, 0.983871])
+        validated, overlaps = _seq(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps, [1.0, 0.984127, 0.95082, 0.983871])
         # An invented token has no stored pattern: existence, not
-        # order, is what the substrate gates.
+        # order, is what step 0 gates.
         validated, overlaps = _seq(tb, ["zebra", "shows", "north"])
         self.assertFalse(validated)
-        self.assertEqual(overlaps, [0.0, 1.0, 1.0])
+        self.assertEqual(overlaps, [0.0, 0.0, 0.983871])
 
-    def test_order_is_enforced_by_search_not_substrate(self):
+    def test_order_is_enforced_by_search_and_substrate(self):
         tb = _taught([ACOMP, TEL])
         for prefix in ("rings shows", "north shows", "telescope north"):
             result = tb.predict_next(prefix)
@@ -117,13 +108,19 @@ class TestSubstrateIsOrderBlind(unittest.TestCase):
         self.assertEqual(gen["reason"], "unknown_start")
         self.assertEqual(gen["text"], "")
 
-    def test_token_link_entries_carry_no_order_field(self):
+    def test_token_and_pair_link_entries_carry_expected_fields(self):
         tb = _taught([ACOMP, TEL])
-        token_entries = [e for e in tb.memory.pool.entries.values()
-                         if "token" in e.content]
-        self.assertEqual(len(token_entries), 8)
-        for entry in token_entries:
+        token_links = [e for e in tb.memory.pool.entries.values()
+                       if "token" in e.content and "prev" not in e.content]
+        self.assertEqual(len(token_links), 8)
+        for entry in token_links:
             self.assertEqual(set(entry.content), {"speaker", "token", "text"})
+        pair_links = [e for e in tb.memory.pool.entries.values()
+                      if "prev" in e.content]
+        self.assertEqual(len(pair_links), 8)
+        for entry in pair_links:
+            self.assertEqual(set(entry.content),
+                             {"speaker", "prev", "token", "text"})
 
     def test_sequential_evidence_stores_nothing(self):
         tb = _taught([ACOMP, TEL])
@@ -132,39 +129,55 @@ class TestSubstrateIsOrderBlind(unittest.TestCase):
         self.assertEqual(len(tb.memory.pool.entries), before)
 
 
-class TestOrderBlindAcrossStates(unittest.TestCase):
+class TestPairSensitivityAcrossStates(unittest.TestCase):
 
-    def test_wrong_order_validates_after_sleep(self):
+    def test_wrong_order_fails_after_sleep(self):
         tb = _taught([ACOMP, TEL])
         tb.brain.sleep(cycles=1)
-        for toks in (REVERSED_TEL, NST):
-            validated, overlaps = _seq(tb, toks)
-            self.assertTrue(validated, toks)
-            self.assertEqual(overlaps, [1.0] * len(toks), toks)
+        validated, overlaps = _seq(tb, REVERSED_TEL)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0, 0.0])
+        validated, overlaps = _seq(tb, NST)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [0.979167, 0.0, 0.0])
+        validated, overlaps = _seq(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps, [1.0, 0.984127, 0.95082, 0.983871])
 
-    def test_wrong_order_validates_in_own_speech_blocked_state(self):
+    def test_wrong_order_fails_in_own_speech_blocked_state(self):
         tb = _taught([ACOMP, TEL])
         _own_many(tb)
-        for toks in (REVERSED_TEL, NST):
-            validated, overlaps = _seq(tb, toks)
-            self.assertTrue(validated, toks)
-            self.assertEqual(overlaps, [1.0] * len(toks), toks)
+        validated, overlaps = _seq(tb, REVERSED_TEL)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0, 0.0])
+        validated, overlaps = _seq(tb, NST)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0])
+        validated, overlaps = _seq(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps, [1.0, 0.746032, 0.754098, 0.774194])
+        validated, overlaps = _seq(tb, TEL.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps, [1.0, 0.766667, 0.754098, 0.766667])
 
     def test_shared_and_disjoint_wrong_order(self):
         shared = _taught([COMP_THE, TEL])
         validated, overlaps = _seq(shared, REVERSED_TEL)
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0, 0.0])
+        validated, overlaps = _seq(shared, TEL_NORTH.split())
         self.assertTrue(validated)
-        self.assertEqual(overlaps, [1.0] * 4)
+        self.assertEqual(overlaps, [1.0, 1.0, 1.0, 1.0])
 
         disjoint = _taught([TEL, ZEBRA])
-        # Correct order measures the known zebra minimum 0.978261;
-        # reversed order still validates (last step carries it).
+        # Correct order measures the known zebra minimum 0.978261
+        # at step 0; reversed order fails every pair step.
         validated, overlaps = _seq(disjoint, ZEBRA.split())
         self.assertTrue(validated)
         self.assertEqual(overlaps, [0.978261, 1.0, 1.0])
         validated, overlaps = _seq(disjoint, ["glow", "stripes", "zebra"])
-        self.assertTrue(validated)
-        self.assertEqual(overlaps, [1.0, 1.0, 0.978261])
+        self.assertFalse(validated)
+        self.assertEqual(overlaps, [1.0, 0.0, 0.0])
 
 
 if __name__ == "__main__":
