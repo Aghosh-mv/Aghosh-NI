@@ -3,8 +3,10 @@
 What is being proved, against the live brain:
 
 - the probed reachable state now fires ``mode="generated_novel"``:
-  teach two lines with ``hear()``, let the brain volunteer its own
-  lines many times with ``say()``, and pool completion for an
+  teach two lines with ``hear()``, store them many times as the
+  brain's own speech (``_own_many``: direct own-speech hearings,
+  because ``say()`` now volunteers crossings first), and pool
+  completion for an
   attested-start cue lands on the brain's own speech -- which
   recall excludes -- so composed and recall both fail. The novel
   fallback then crosses at the shared bridge token instead of
@@ -69,15 +71,23 @@ def _taught_shared_start(seed=42):
     return tb
 
 
-def _say_many(tb, n=30):
-    """Let the brain volunteer its own lines n times.
+def _own_many(tb, n=30):
+    """Store the taught lines n times as the brain's own speech.
 
-    Each saying is stored as own speech, strengthening the
+    Each hearing is the storage ``say()`` performs for a spoken
+    line (``hear`` with the brain as speaker), strengthening the
     brain-speaker side of every token-link pattern -- after this
-    many sayings a start-token cue completes to own speech.
+    many hearings a start-token cue completes to own speech.
+    Done directly for the verbatim taught lines because ``say()``
+    now prefers a novel crossing: volunteering 30 times would
+    store both crossings and ``respond()`` could then only reply
+    verbatim, which is not the blocked state these tests probe
+    (probe-verified: direct own-hear repetitions still fire the
+    novel reply for both start cues).
     """
-    for _ in range(n):
-        tb.say()
+    texts = [text for text, _tokens in tb._composition_sources()]
+    for i in range(n):
+        tb.hear(texts[i % len(texts)], speaker=tb.name)
 
 
 def _own_count(tb, text):
@@ -132,7 +142,7 @@ class TestGenerationReplies(unittest.TestCase):
 
     def test_novel_reply_fires_with_substrate_evidence(self):
         tb = _taught()
-        _say_many(tb)
+        _own_many(tb)
         own_before = _own_count(tb, TEL_NORTH)
 
         result = tb.respond("the")
@@ -155,7 +165,7 @@ class TestGenerationReplies(unittest.TestCase):
 
     def test_novel_reply_other_start_in_sequence(self):
         tb = _taught()
-        _say_many(tb)
+        _own_many(tb)
 
         first = tb.respond("the")
         _assert_novel_reply(self, tb, first, TEL_NORTH, "the",
@@ -244,7 +254,7 @@ class TestGenerationReplies(unittest.TestCase):
     def test_too_few_sources_falls_through_driving_nothing(self):
         tb = TalkableBrain(seed=42)
         tb.hear(TEL)
-        _say_many(tb, 20)
+        _own_many(tb, 20)
 
         # The refusals respond() relies on drive nothing.
         drives = tb.memory.pool.drive_spikes_total
@@ -267,7 +277,7 @@ class TestGenerationReplies(unittest.TestCase):
 
     def test_sleep_keeps_novel_reply(self):
         tb = _taught()
-        _say_many(tb)
+        _own_many(tb)
         slept = tb.brain.sleep(cycles=1)
         self.assertGreater(slept["replayed_memories"], 0)
 
@@ -277,7 +287,7 @@ class TestGenerationReplies(unittest.TestCase):
 
     def test_background_swap_keeps_novel_reply(self):
         tb = _taught()
-        _say_many(tb)
+        _own_many(tb)
         started = tb.start_background_consolidation()
         self.assertTrue(started["started"])
         self.assertTrue(tb.wait_background(120))
@@ -292,8 +302,10 @@ class TestGenerationReplies(unittest.TestCase):
         brain = NIBrain()
         brain.hear(TEL)
         brain.hear(COMP)
-        for _ in range(30):
-            self.assertIn(brain.say(), (TEL, COMP))
+        # Blocked setup via direct own-speech hearings (see
+        # _own_many): say() itself now volunteers crossings first,
+        # which would leave respond() only the verbatim reply.
+        _own_many(brain._talkable())
 
         result = brain.respond("the")
         self.assertEqual(result["mode"], "generated_novel")

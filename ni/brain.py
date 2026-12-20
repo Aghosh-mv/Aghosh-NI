@@ -509,10 +509,11 @@ class NIBrain:
                        node_budget: int = 10000) -> dict:
         """Generate a novel line crossing between hear()-taught sources.
 
-        generate()/say()/say_composed()/compose()/
-        predict_next() defaults unchanged; respond() uses it in
-        its fallback after composed/recall fail, before verbatim
-        generation. Pure with respect to memory storage (sequential
+        generate()/say_composed()/compose()/predict_next()
+        defaults unchanged; respond() uses it in its fallback
+        after composed/recall fail, before verbatim generation,
+        and say() tries it first from its weighted pick's seed.
+        Pure with respect to memory storage (sequential
         + bag validation drive the unified pool -- counters move as
         evidence); see ``TalkableBrain.generate_novel``.
         """

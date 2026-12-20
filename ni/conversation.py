@@ -57,10 +57,14 @@ How the talkable layer works, honestly:
   from living memory, not a scripted answer table. The weighted
   pick chooses the seed: when the picked utterance is an eligible
   hear()-taught fragment source within the generation bound, the
-  spoken line is built stepwise through ``generate`` from the
-  pick's first token (greedy first-validated, so a pick sharing
-  its start token with an earlier-taught line surfaces that
-  earlier line, exactly as ``say_generated(seed)`` already does);
+  brain first tries ``generate_novel`` from the pick's first
+  token and speaks a validated never-stored crossing when one
+  exists; otherwise the spoken line is built stepwise through
+  ``generate`` from the pick's first token (greedy
+  first-validated, so a pick sharing its start token with an
+  earlier-taught line surfaces that earlier line, exactly as
+  ``say_generated(seed)`` already does, once no crossing from
+  that start remains);
   every other case -- own speech, respond() prompts, too few
   sources, over-long picks, any generation refusal -- falls back
   to speaking the whole picked utterance unchanged.
@@ -130,8 +134,9 @@ How the talkable layer works, honestly:
   result), or an honest ``no_novel_generation``. ``respond``
   uses this through its novel-reply fallback (after composed
   and recall fail, before the verbatim ``generate`` reply);
-  ``say_novel`` speaks it on request. Default
-  ``generate``/``say`` behaviour is unchanged and
+  ``say_novel`` speaks it on request, and ``say`` tries it
+  first from its weighted pick's seed (see the ``say`` bullet
+  above). Default ``generate`` behaviour is unchanged and
   verbatim lines are never relabelled novel.
 
 Honest boundary: this is fragment recombination over attested local
@@ -309,16 +314,19 @@ class TalkableBrain:
         The weighted spontaneous pick (emotional weight / strength)
         chooses what comes to mind. When that picked utterance is
         an eligible hear()-taught fragment source of at most
-        ``max_tokens=12`` tokens, the line actually spoken is built
-        stepwise: the existing ``generate`` is seeded with the
-        pick's first token and reuses its per-step ``predict_next``
-        substrate validation (no duplicated drive logic, pool
-        completion threshold unchanged). Greedy generation from a
-        seed is deterministic, so a pick whose start token is
-        shared with an earlier-taught line surfaces that earlier
-        line instead -- exactly what ``say_generated(seed)``
-        already does today; with distinct starts the generated
-        line reproduces the pick verbatim.
+        ``max_tokens=12`` tokens, the existing ``generate_novel``
+        is tried first, seeded with the pick's first token: a
+        validated never-stored crossing is spoken instead of the
+        pick verbatim. Only when no crossing validates (no shared
+        bridge token, or every crossing from that start already
+        stored as own speech) does the existing ``generate`` run,
+        exactly as before (greedy first-validated, so after the
+        crossings from a seed are exhausted a shared-start pick
+        again surfaces the earlier line ``say_generated(seed)``
+        surfaces). Both attempts reuse their per-step substrate
+        validation (no duplicated drive logic, pool completion
+        threshold unchanged); verbatim lines are never relabelled
+        novel.
 
         Every other case falls back to speaking the whole picked
         utterance unchanged: an empty brain (returns "" --
@@ -326,7 +334,8 @@ class TalkableBrain:
         sources, a pick whose text is not an eligible source (the
         brain's own novel speech, a ``respond()`` turn flagged out
         of fragment sources), a pick longer than 12 tokens, or any
-        honest ``generate`` refusal. What it says is then heard by
+        honest ``generate_novel``/``generate`` refusal. What it
+        says is then heard by
         the brain itself (speaker = the brain), so its own words
         become memories too; repeats are stored again each time,
         unlike the once-only ``say_generated`` path. Composition
@@ -341,9 +350,13 @@ class TalkableBrain:
         if toks and len(toks) <= 12:
             eligible = {src for src, _ in self._composition_sources()}
             if text in eligible:
-                attempt = self.generate(toks[0], max_tokens=12)
-                if attempt["mode"] == "generated":
+                attempt = self.generate_novel(toks[0], max_tokens=12)
+                if attempt["mode"] == "generated_novel":
                     chosen = attempt["text"]
+                else:
+                    attempt = self.generate(toks[0], max_tokens=12)
+                    if attempt["mode"] == "generated":
+                        chosen = attempt["text"]
         self.hear(chosen, speaker=self.name)
         return chosen
 

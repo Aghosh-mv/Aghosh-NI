@@ -90,10 +90,11 @@ through the unified pool, the final line also bag-validated) and
 returns only a never-stored line that crosses between sources at
 a shared bridge token (`mode="generated_novel"`, crossing and
 per-step evidence in the result), or an honest
-`no_novel_generation` refusal; default `generate()`/`say()`
-behaviour is unchanged, and `brain.say_novel()` speaks a novel
+`no_novel_generation` refusal; default `generate()`
+behaviour is unchanged, `brain.say_novel()` speaks a novel
 crossing on request (stored once as own speech, like
-`say_generated()`). In chat, a reply can also come from this
+`say_generated()`), and `brain.say()` tries a crossing first
+from its weighted pick's seed (see below). In chat, a reply can also come from this
 machinery: when composition and recall both fail but an incoming
 token is an attested start of a heard line, `respond()` first
 tries a never-stored crossing (`mode="generated_novel"`, evidence
@@ -106,10 +107,13 @@ fragment recombination over attested token transitions, not grammar
 or semantics: it needs a shared bridge token between lines.
 `say()` itself is generation-driven too: its emotional-weight /
 strength pick chooses the seed, and when the picked line is an
-eligible hear()-taught source the spoken line is built stepwise
-by `generate()` (falling back to the whole picked utterance on
-any refusal -- own speech, respond() prompts, single-source
-brains and over-long lines keep the old whole-utterance path).
+eligible hear()-taught source the brain first tries
+`generate_novel()` from that seed and speaks a validated
+never-stored crossing when one exists, otherwise building the
+spoken line stepwise by `generate()` (falling back to the whole
+picked utterance on any refusal -- own speech, respond()
+prompts, single-source brains and over-long lines keep the old
+whole-utterance path).
 
 Chat stays responsive during consolidation
 (`ni/memory/versioned.py`): every experience is appended to the log

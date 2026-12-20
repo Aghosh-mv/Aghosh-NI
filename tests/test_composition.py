@@ -248,7 +248,8 @@ class TestBrainDelegation(unittest.TestCase):
         said = brain.say_composed("compass")
         self.assertEqual(said, COMPASS_RINGS)
         self.assertEqual(brain.compose("compass")["text"], "")
-        # say() stays whole-utterance selection from stored memory.
+        # say() volunteers from stored memory (a taught line or,
+        # since PR #16, a validated crossing from its seed).
         self.assertIn(brain.say(), TAUGHT | {TEL_NORTH, COMPASS_RINGS})
 
 
