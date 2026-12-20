@@ -171,17 +171,23 @@ when none passes), ``candidate_evidence`` lists every tried
 candidate with its own bag/sequential verdicts, and
 ``total_drive_spikes`` is the sum of bag + sequential drive
 spikes over every tried candidate (``drive_spikes`` stays the
-reported candidate's bag drive). Sequential drive is pair-coded after the
-first step: step 0 cues ``{"token": tok}`` and scores the best
-token-link pattern, every later step cues ``{"prev": prev,
+reported candidate's bag drive). Sequential drive is pair-coded:
+step 0 cues ``{"prev": "", "token": tok}`` and scores only
+line-start pair patterns when the first token is attested as a
+line start in an eligible source (scoped start-pair gate), and
+cues ``{"token": tok}`` scoring the best token-link pattern
+when it is not -- a mid-line fragment such as a one-token
+``predict_next`` prefix keeps its token-scored first step
+bit-identical. Every later step cues ``{"prev": prev,
 "token": tok}`` and scores only pair patterns
 ``{"speaker", "prev", "token", "text"}`` from eligible
 sources, so a wrong-order or unattested-adjacency step scores
 0.0 on the substrate itself while attested transitions still
 supply which tokens may follow what -- neither is grammar or
 semantics. ``predict_next`` likewise drives its prefix and
-candidates in order with the same pair-coded sequential
-evidence. Composed lines the brain says itself
+candidates in order with the same scoped pair-coded sequential
+evidence: prefixes starting at an attested line start get the
+pair-scored first step, mid-line fragment prefixes do not. Composed lines the brain says itself
 are stored as its own speech and are excluded as future composition
 sources, and a stored composed line is never re-offered as novel.
 A talkable memory-brain that can recombine what it heard, not a
@@ -588,12 +594,22 @@ class TalkableBrain:
     def _sequential_substrate_evidence(self, tokens) -> dict:
         """Drive tokens one at a time, in order, through the unified pool.
 
-        Step 0 (no predecessor in the candidate) drives that
-        token's pool code (``{"token": tok}``) and scores the best
-        stored token-link pattern overlap. Every later step
-        drives the pair code ``{"prev": prev, "token": tok}``
-        through ``memory.pool.network`` (== ``brain.network``)
-        via ``drive_and_complete`` and scores only pair-coded
+        Scoped start-pair gate at step 0: when the first token
+        is attested as a line start in an eligible composition
+        source, step 0 drives the line-start pair code
+        (``{"prev": "", "token": tok}``) and scores only
+        eligible line-start pair patterns (``prev=""``), so a
+        line-start generation/composition sequence must
+        substrate-prove its start, not just its tokens. When
+        the first token is never an eligible line start, step 0
+        keeps the shipped token scoring (``{"token": tok}``
+        cue, best token-link pattern) bit-identical: a mid-line
+        fragment sequence (e.g. a ``predict_next("shows")``
+        prefix) is not a line-start claim and no line-start
+        pair pattern can exist for it. Every later step drives
+        the pair code ``{"prev": prev, "token": tok}`` through
+        ``memory.pool.network`` (== ``brain.network``) via
+        ``drive_and_complete`` and scores only pair-coded
         patterns ``{"speaker", "prev", "token", "text"}`` whose
         text is an eligible composition source, so a
         wrong-order or unattested-adjacency step scores exactly
@@ -605,26 +621,32 @@ class TalkableBrain:
 
         Honest limit: pair patterns attest adjacency, not
         grammar or semantics -- the bag gate remains per-token,
-        step 0 remains token-scored (a lone first token has no
-        predecessor in the candidate to test), and attested
-        transitions in the caller still supply which tokens may
-        follow what.
+        step 0 is pair-scored only for attested line starts (a
+        fragment starting mid-line is judged from its second
+        token on), and attested transitions in the caller still
+        supply which tokens may follow what.
         """
         pool = self.memory.pool
         threshold = pool.completion_threshold
         tokens = list(tokens)
-        eligible_texts = {text for text, _toks in
-                          self._composition_sources()}
+        sources = self._composition_sources()
+        eligible_texts = {text for text, _toks in sources}
+        attested_starts = {toks[0] for _text, toks in sources if toks}
         steps = []
         total_spikes = 0
         for position, tok in enumerate(tokens):
             prev = tokens[position - 1] if position > 0 else ""
-            if position == 0:
+            if position == 0 and tok in attested_starts:
+                cue_units = set(pool.encode({"prev": "", "token": tok}))
+            elif position == 0:
                 cue_units = set(pool.encode({"token": tok}))
             else:
                 cue_units = set(pool.encode({"prev": prev, "token": tok}))
             driven = pool.drive_and_complete(cue_units)
-            if position == 0:
+            if position == 0 and tok in attested_starts:
+                overlap = self._best_pair_overlap(
+                    "", tok, driven["completed"], eligible_texts)
+            elif position == 0:
                 overlap = self._best_token_overlap(tok,
                                                    driven["completed"])
             else:
@@ -953,10 +975,14 @@ class TalkableBrain:
         a stored-verbatim claim and never semantics. A predicted
         token may repeat a prefix token only when that repeat is
         attested after the prefix -- no general repeated-word
-        grammar is claimed. Sequential steps after the first are
-        pair-coded, so the substrate itself refuses
-        wrong-order/unattested steps; attested transitions still
-        supply which token may follow the prefix.
+        grammar is claimed. Sequential steps are pair-coded:
+        the first step is pair-scored against line-start
+        patterns only when the prefix starts at an attested
+        line start (scoped start-pair gate) and token-scored
+        for mid-line fragment prefixes, while every later step
+        is pair-coded, so the substrate itself refuses
+        wrong-order/unattested steps; attested transitions
+        still supply which token may follow the prefix.
         """
         if (not isinstance(max_candidates, int)
                 or isinstance(max_candidates, bool)
@@ -1125,7 +1151,9 @@ class TalkableBrain:
         boundary unchanged: attested transitions still supply
         which tokens may follow what, and sequential drive only
         proves each step fired and completed in order
-        (pair-coded after the first step). Not grammar or
+        (scoped pair-coded: the built prefix always starts at
+        an attested line start, so its first step is
+        pair-scored). Not grammar or
         semantics;
         ``say`` uses this through its generation-driven
         volunteering path (see ``say``); ``respond`` uses this
@@ -1289,8 +1317,9 @@ class TalkableBrain:
         pool's own drive counter delta). Honest boundary
         unchanged: last-token attested transitions supply word
         order and the crossing; bag drive uses per-token pool
-        codes and sequential drive is pair-coded after the first
-        step, proving each step fired and completed in order --
+        codes and sequential drive is scoped pair-coded (pair
+        at the attested start and after it), proving each step
+        fired and completed in order --
         not grammar or semantics.
         """
         for value, name in ((max_tokens, "max_tokens"),

@@ -9,7 +9,9 @@ measured:
 
 - every canonical true substrate overlap on the surfaces swept
   here is exactly 1.0, except one predict_next step on the
-  disjoint zebra line at 0.978261
+  disjoint zebra line at 0.983333 (the pair-scored line-start
+  step under the scoped start-pair gate, 0.16.0; token-scored
+  step measured 0.978261 before it)
   (``predict_next("zebra stripes")`` -> "glow") -- pair-coded
   sequential steps shipped later measure a 0.95082 true minimum
   on the distinct-start correct line, still far above 0.35;
@@ -25,15 +27,15 @@ measured:
   the min_cue_overlap guard / no eligible entry, not by the
   completion threshold);
 - chosen lines, refusal reasons and evidence verdicts are
-  identical for every threshold in (0, 0.978261]: the first
+  identical for every threshold in (0, 0.983333]: the first
   flips appear only above the measured true minimum (above
-  0.978261 for the zebra step, above 1.0 everywhere else), and
+  0.983333 for the zebra step, above 1.0 everywhere else), and
   at threshold 0.0 a zero-overlap invented step would validate
   (0.0 >= 0.0), so 0.0 is outside the separating plateau.
 
 0.35 therefore sits strictly inside the measured separating
 plateau -- at least 0.35 above the false maximum (0.0) and at
-least 0.628 below the true minimum (0.978261) -- and is not on
+least 0.633 below the true minimum (0.983333) -- and is not on
 a failure boundary for any canonical proven behaviour. No
 default change was justified; these tests pin the measured
 margins and flip points so a future threshold change must
@@ -140,8 +142,11 @@ class TestThresholdPlateau(unittest.TestCase):
         self.assertEqual(pred["token"], "glow")
         overlaps = [s["overlap"] for s in pred["substrate"]["steps"]]
         # The one fractional true margin measured in the sweep:
-        # steps are zebra, stripes, glow in order.
-        self.assertEqual(min(overlaps), 0.978261)
+        # steps are zebra, stripes, glow in order. Scoped
+        # start-pair gate (0.16.0): zebra is an attested line
+        # start, so step 0 is pair-scored at 0.983333 (was the
+        # token-scored 0.978261); the margin is unchanged in kind.
+        self.assertEqual(min(overlaps), 0.983333)
         self.assertIn(1.0, overlaps)
 
 

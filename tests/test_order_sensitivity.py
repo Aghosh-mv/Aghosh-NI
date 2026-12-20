@@ -153,12 +153,16 @@ class TestPairSensitivityAcrossStates(unittest.TestCase):
         validated, overlaps = _seq(tb, NST)
         self.assertFalse(validated)
         self.assertEqual(overlaps, [1.0, 0.0, 0.0])
+        # Scoped start-pair gate (0.16.0): attested-start step 0 is
+        # pair-scored here (a 1.0 -> 0.762712, the 1.0 -> 0.75);
+        # non-start step 0s above keep token scoring. Verdicts and
+        # every later step are unchanged.
         validated, overlaps = _seq(tb, ACOMP.split())
         self.assertTrue(validated)
-        self.assertEqual(overlaps, [1.0, 0.746032, 0.754098, 0.774194])
+        self.assertEqual(overlaps, [0.762712, 0.746032, 0.754098, 0.774194])
         validated, overlaps = _seq(tb, TEL.split())
         self.assertTrue(validated)
-        self.assertEqual(overlaps, [1.0, 0.766667, 0.754098, 0.766667])
+        self.assertEqual(overlaps, [0.75, 0.766667, 0.754098, 0.766667])
 
     def test_shared_and_disjoint_wrong_order(self):
         shared = _taught([COMP_THE, TEL])
@@ -170,11 +174,13 @@ class TestPairSensitivityAcrossStates(unittest.TestCase):
         self.assertEqual(overlaps, [1.0, 1.0, 1.0, 1.0])
 
         disjoint = _taught([TEL, ZEBRA])
-        # Correct order measures the known zebra minimum 0.978261
-        # at step 0; reversed order fails every pair step.
+        # Correct order measures the zebra line-start pair overlap
+        # 0.983333 at step 0 (scoped start-pair gate, 0.16.0; was
+        # the token-scored 0.978261); reversed order fails every
+        # pair step.
         validated, overlaps = _seq(disjoint, ZEBRA.split())
         self.assertTrue(validated)
-        self.assertEqual(overlaps, [0.978261, 1.0, 1.0])
+        self.assertEqual(overlaps, [0.983333, 1.0, 1.0])
         validated, overlaps = _seq(disjoint, ["glow", "stripes", "zebra"])
         self.assertFalse(validated)
         self.assertEqual(overlaps, [1.0, 0.0, 0.0])
