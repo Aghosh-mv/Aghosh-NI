@@ -181,3 +181,30 @@ So 0.35 sits inside the measured separating plateau, at least
 0.35 above the false maximum and at least 0.628 below the true
 minimum, and no default change was justified. Margin and flip
 pins: `tests/test_threshold_sweep.py`.
+
+Order-blind substrate validation (probe-first; behaviour unchanged):
+canonical correct-order, novel-crossing, wrong-order and
+unattested-adjacency sequences of attested tokens were driven
+through the sequential substrate evidence on fresh distinct-start,
+shared-start and disjoint brains, after sleep and in an
+own-speech-blocked state -- every attested token overlaps 1.0 per
+step in every order (invented tokens still score 0.0). Probe
+variants (cumulative-bag cues, completed-set carryover, pair-bag
+cues, source-coherent overlap and sequential temporal spiking)
+separated nothing: no variant keeps every proven correct line
+validated while failing a wrong-order one. Structurally,
+token-link patterns are per-field winner sets for
+{"speaker", "token", "text"} with no position or transition field,
+Hebbian strengthening is symmetric within a pattern, and pool
+completion is a function of the cue set alone, so permutation
+cannot change a completed set; sequential evidence resets the cue
+each step and scores completion, which by design ignores driven
+spike state. Carrying order in the substrate would require
+storing transition- or position-coded patterns -- a redesign of
+what hear() stores, with sleep/background replay and pinned spike
+counters in its blast radius -- so order stays enforced by
+attested contiguous transitions in candidate search
+(predict_next on a wrong-order prefix honestly refuses
+unknown_prefix) while substrate evidence reports per-token
+completion in the order driven. Pins:
+`tests/test_order_sensitivity.py`.
