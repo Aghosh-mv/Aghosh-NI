@@ -131,7 +131,14 @@ How the talkable layer works, honestly:
   bag-validated -- a never-stored line that crosses between two
   hear()-taught sources at a shared bridge token
   (``mode="generated_novel"``, crossing + per-step evidence in the
-  result), or an honest ``no_novel_generation``. ``respond``
+  result), or an honest ``no_novel_generation``. A drive-free
+  mirror pre-check over the same attested graph returns
+  ``no_novel_crossing`` with zero drives only when it exhausts
+  with no crossing-shaped node, no depth-bound node and no
+  budget breach (then the driving search, a pruned subset,
+  must refuse the same way; see ``TalkableBrain.generate_novel``);
+  every maybe-crossing case still drives exactly as before.
+  ``respond``
   uses this through its novel-reply fallback (after composed
   and recall fail, before the verbatim ``generate`` reply);
   ``say_novel`` speaks it on request, and ``say`` tries it
@@ -1169,12 +1176,29 @@ class TalkableBrain:
         Refusals return ``mode="no_novel_generation"``, empty
         ``text`` and the deepest partial path as evidence:
         ``too_few_sources`` / ``unknown_start`` drive nothing,
-        exactly like ``generate``; ``no_novel_crossing`` means the
-        bounded search was exhausted (every complete path was
-        verbatim, single-source or a dead end); ``max_tokens``
-        means paths reached the token bound without a novel
-        attested ending; ``node_budget`` means the expansion
-        budget ran out first. Bad ``start_token`` / bounds raise
+        exactly like ``generate``. Before any drive, a drive-free
+        mirror of this search walks the same attested transitions
+        (same successor order/bounds, depth bound and node
+        budget, substrate validation ignored, so its nodes are a
+        superset of the driving search's). Only if that mirror
+        exhausts clean -- no acceptance-shaped node (complete,
+        multi-source, never-stored ending), no ``max_tokens``
+        node, no budget breach -- does it return
+        ``no_novel_crossing`` driving nothing: the driving
+        search (a pruned subset) would then exhaust with the
+        same reason and could not hit the bound or budget
+        either. That shortcut refusal carries the deepest graph
+        path as ``tokens``/``sources``, empty ``steps`` (nothing
+        drove) and the mirror node count; every other mirror
+        outcome runs the driving search below unchanged, so
+        ``generated_novel`` lines and ``max_tokens`` /
+        ``node_budget`` refusals keep their previous evidence.
+        ``no_novel_crossing`` (driven form) means the bounded
+        search was exhausted (every complete path was verbatim,
+        single-source or a dead end); ``max_tokens`` means paths
+        reached the token bound without a novel attested ending;
+        ``node_budget`` means the expansion budget ran out
+        first. Bad ``start_token`` / bounds raise
         ``ValueError`` before anything drives. Repeated tokens
         may be built only where attested as a successor; the
         ``max_tokens`` depth bound and ``node_budget`` guarantee
@@ -1252,6 +1276,54 @@ class TalkableBrain:
                 return (cross, info["order"], _nxt)
             ordered = sorted(transitions.get(token, {}).items(), key=key)
             return ordered[:max_candidates]
+
+        # Drive-free graph pre-check (conservative shortcut):
+        # mirror the DFS below over the same attested transitions
+        # -- same successor ordering/bounds, depth bound and node
+        # budget -- but ignore substrate validation (every
+        # successor assumed built on), so the mirror's node set is
+        # a superset of the driving search's. Only a mirror that
+        # exhausts clean (stack empties: no acceptance-shaped
+        # node, no max_tokens node, no budget breach) proves the
+        # driving search must refuse ``no_novel_crossing`` too,
+        # so it returns that refusal driving nothing. Any other
+        # mirror outcome (acceptance-shaped node, bound hit or
+        # budget breach) falls through to the unchanged DFS.
+        mirror_nodes = 0
+        mirror_hit_bound = False
+        mirror_deepest = (start,)
+        mirror_deepest_used = ()
+        mirror_stack = [((start,), frozenset(), ())]
+        while mirror_stack:
+            m_tokens, m_used, m_ordered = mirror_stack.pop()
+            mirror_nodes += 1
+            if mirror_nodes > node_budget:
+                break
+            if len(m_tokens) > len(mirror_deepest):
+                mirror_deepest = m_tokens
+                mirror_deepest_used = m_ordered
+            if (len(m_tokens) >= 2 and m_tokens[-1] in ends
+                    and len(m_used) >= 2
+                    and m_tokens not in stored_seqs):
+                break
+            if len(m_tokens) >= max_tokens:
+                mirror_hit_bound = True
+                continue
+            for m_next, m_info in reversed(
+                    successors(m_tokens[-1], m_used)):
+                m_sources = sorted(m_info["sources"])
+                m_new_ordered = m_ordered + tuple(
+                    i for i in m_sources if i not in m_ordered)
+                mirror_stack.append(
+                    (m_tokens + (m_next,),
+                     frozenset(set(m_used) | set(m_sources)),
+                     m_new_ordered))
+        else:
+            if not mirror_hit_bound:
+                return _no("no_novel_crossing", tokens=mirror_deepest,
+                           start=start, steps=(),
+                           used=mirror_deepest_used,
+                           tried=0, nodes=mirror_nodes, total=0)
 
         def _ordered_used(steps):
             ordered = []

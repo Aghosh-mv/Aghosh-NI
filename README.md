@@ -90,7 +90,13 @@ through the unified pool, the final line also bag-validated) and
 returns only a never-stored line that crosses between sources at
 a shared bridge token (`mode="generated_novel"`, crossing and
 per-step evidence in the result), or an honest
-`no_novel_generation` refusal; default `generate()`
+`no_novel_generation` refusal. Before driving, a drive-free mirror
+walk of the same attested graph returns `no_novel_crossing` with
+zero drives only when it exhausts with no crossing-shaped node, no
+depth-bound node and no budget breach -- then the driving search (a
+pruned subset) must refuse the same way; crossing searches and
+bound/budget refusals still drive exactly as before. Default
+`generate()`
 behaviour is unchanged, `brain.say_novel()` speaks a novel
 crossing on request (stored once as own speech, like
 `say_generated()`), and `brain.say()` tries a crossing first

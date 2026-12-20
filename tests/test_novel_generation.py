@@ -230,12 +230,20 @@ class TestGenerateNovelRefusals(unittest.TestCase):
         self.assertEqual(result["reason"], "no_novel_crossing")
         self.assertEqual(result["text"], "")
         self.assertFalse(result["novel"])
-        # Deepest partial path is the verbatim taught line: the
-        # search drove, but no novel crossing exists to return.
+        # Deepest partial path is the verbatim taught line. The
+        # drive-free mirror pre-check proves no novel crossing
+        # exists within bounds and refuses driving nothing, so
+        # steps/candidates/drives are honestly zero (changed
+        # expectation, PR #17 probe: mirror exhausted clean in
+        # 4 nodes; the driving search previously spent 9 drive
+        # calls / 2457 spikes here). Reason, tokens and sources
+        # are unchanged. See tests/test_novel_search_cost.py.
         self.assertEqual(result["tokens"], TEL.split())
-        self.assertEqual(len(result["steps"]), 3)
-        self.assertEqual(result["candidates_tried"], 3)
-        self.assertGreater(result["total_drive_spikes"], 0)
+        self.assertEqual(result["sources"], [TEL])
+        self.assertEqual(result["steps"], [])
+        self.assertEqual(result["candidates_tried"], 0)
+        self.assertEqual(result["total_drive_spikes"], 0)
+        self.assertEqual(result["nodes_expanded"], 4)
 
     def test_max_tokens_refusal_and_exact_length_success(self):
         tb = _taught()
