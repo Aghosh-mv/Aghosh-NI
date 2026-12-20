@@ -237,3 +237,30 @@ setting, and false first-step propagation scores fresh (max
 the true pattern's units plus the 0.35 completion gate do the
 selecting, not this threshold alone. Margin and flip pins:
 `tests/test_other_thresholds.py`.
+
+Transition-coded storage probe (probe-first; behaviour unchanged):
+following the order-blindness result above, the one honest route --
+storing transition-coded patterns -- was probed in simulation on
+canonical fresh brains (distinct/shared/disjoint teach sets, after
+sleep, own-speech-blocked). Adding pair patterns
+{speaker, prev, token, text} alongside the token links and scoring
+sequential steps against the matching pair pattern (pair cue or
+token-only cue) does separate: correctly attested steps score at
+least 0.95082 pair-cued / 0.540984 token-cued fresh and after sleep
+(blocked-state true minima 0.770492 / 0.52459), while wrong-order
+and unattested-adjacency steps score exactly 0.0 and invented
+tokens still refuse. Shipping it, though, rewrites what hear()
+stores: a two-line teach grows from 10 patterns / 11,304 synapses /
+3,003 teach drive spikes to 18 / 20,572 / 5,421, sleep replay from
+10 patterns and 21,718 strengthenings to 18 and 51,260, the
+unchanged per-token overlaps dip from exact 1.0 to 0.978723 (0.711111
+blocked), and every surface spike total moves (spoken lines stay
+identical on probed surfaces; the demos print the counters).
+Replacing the token links with prev-coded links instead keeps the
+entry count but drops one-word cue ratios from the pinned
+0.340425... to 0.25-0.271186 -- exactly on the 0.25 stranger-guard
+boundary for some tokens. So the separator exists only with a
+storage/replay/counter rewrite whose blast radius breaks the exact
+evidence pins above; this chunk ships the probe pins and the
+redesign scope, no code or default change. Pins:
+`tests/test_transition_coded_probe.py`.
