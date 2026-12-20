@@ -37,11 +37,17 @@ What is being proved, against the live brain:
   excluded from future fragment sources, and the prompt turn
   stays flagged ``fragment_source=False`` (PR #10 hygiene);
 - the path survives sleep and a background-consolidation swap,
-  a repeated single-start conversation reaches it at the fifth
-  "a" turn, and the ``NIBrain`` surface delegates it.
+  a repeated single-start conversation reaches it at the eighth
+  "a" turn, and the ``NIBrain`` surface delegates it. (Re-derived
+  pin, pair-coded storage 0.15.0: eligible user lines now also
+  store pair patterns, which answer a token cue too, so the
+  user completion stays ahead of own speech for seven recall
+  turns instead of four; the crossing line, sources and both
+  substrate gates at the flip are unchanged.)
 
 Honest boundary: following attested transitions in hear()-taught
-lines, with per-token pool codes -- not grammar or semantics.
+lines, with per-token bag codes and pair-coded sequential steps
+after the first -- not grammar or semantics.
 See ni/conversation.py.
 """
 
@@ -178,9 +184,13 @@ class TestGenerationReplies(unittest.TestCase):
             second["generated_novel"]["source_indexes"], [1, 0])
         self.assertEqual(_source_texts(tb), [TEL, COMP])
 
-    def test_repeat_single_start_turn_five_crosses(self):
+    def test_repeat_single_start_turn_eight_crosses(self):
+        # Re-derived timing pin (0.15.0 pair-coded storage):
+        # turns 1-7 recall COMP verbatim, turn 8 crosses. Before
+        # pair storage the flip was at turn 5 (four recalls);
+        # measured on this seed after the storage change.
         tb = _taught()
-        for _ in range(4):
+        for _ in range(7):
             reply = tb.respond("a")
             self.assertEqual(reply["mode"], "recall")
             self.assertEqual(reply["text"], COMP)

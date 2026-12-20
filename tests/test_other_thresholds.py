@@ -16,7 +16,11 @@ Measured margins:
 
 - min_cue_overlap (the pool complete() stranger guard, its only
   use): a true one-token cue covers 16/47 = 0.340425... of its
-  token-link pattern in every canonical state probed, while the
+  token-link pattern in every canonical state probed (pair
+  patterns shipped later are 60 units, so the same cue covers
+  16/60 = 0.266667 of a pair pattern; complete() picks the best
+  pattern, so the 0.340425... margin gating the guard is
+  unchanged), while the
   best false ratio a stranger cue reaches over all patterns is
   0.042553... fresh (0.063829... in the own-speech-blocked probe
   state). Pool-complete verdicts are therefore identical for
@@ -33,10 +37,14 @@ Measured margins:
   s >= propagation_threshold): canonical verdicts are identical
   for every threshold in [0.0, 0.34] across shared, distinct,
   disjoint and after-sleep probes; the default 0.12 sits inside
-  that plateau. First flips: distinct-start predict_next between
-  0.34 and 0.4, disjoint predict_next("zebra stripes") between
-  0.4 and 0.5, shared-start complete/sequential surfaces between
-  0.5 and 0.65. No value strictly improves separation: invented
+  that plateau. First flips under the pair-coded sequential
+  cues shipped after this sweep: distinct-start predict_next
+  between 0.65 and 0.8; disjoint predict_next("zebra stripes")
+  and shared-start predict/complete surfaces do not flip even
+  at 1.01, because a pair cue's own units already cover at
+  least 0.35 of its pair pattern with no propagation -- the
+  composed respond() reply likewise holds at propagation 1.01
+  and flips via completion_threshold 1.01 instead. No value strictly improves separation: invented
   tokens and the disjoint crossing token score 0.0 at every
   threshold, and false first-step propagation scores in fresh
   states (max 0.18-0.27) already exceed 0.12 -- top-k ranking by
@@ -50,10 +58,12 @@ by mutating the pool attribute (read dynamically by every surface)
 and restoring it afterwards, the pattern the completion-threshold
 sweep tests already use.
 
-Honest boundary unchanged: attested-transition recombination with
-per-token pool codes, not grammar or semantics; drives and other
-pool parameters remain hand-tuned; the substrate still does not
-judge word order (see tests/test_order_sensitivity.py).
+Honest boundary unchanged: attested-transition recombination
+with pair-coded sequential steps after the first (bag gate
+per-token), not grammar or semantics; drives and other pool
+parameters remain hand-tuned; the sequential substrate now
+judges attested adjacency, not meaning (see
+tests/test_order_sensitivity.py).
 """
 
 import unittest
@@ -107,12 +117,23 @@ class TestMinCueMargin(unittest.TestCase):
         tb = _taught([ACOMP, TEL])
         pool = tb.memory.pool
         true_cue = set(pool.encode({"token": "telescope"}))
-        true_ratios = [
+        token_ratios = [
             len(true_cue & set(pat)) / len(pat)
             for mid, pat in pool.patterns.items()
             if pool.entries[mid].content.get("token") == "telescope"
+            and "prev" not in pool.entries[mid].content
         ]
-        self.assertEqual(min(true_ratios), 16 / 47)  # 0.340425...
+        self.assertEqual(min(token_ratios), 16 / 47)  # 0.340425...
+        pair_ratios = sorted({
+            len(true_cue & set(pat)) / len(pat)
+            for mid, pat in pool.patterns.items()
+            if pool.entries[mid].content.get("token") == "telescope"
+            and "prev" in pool.entries[mid].content
+        })
+        # Pair patterns are 60 units: the token-only cue covers
+        # 16/60 of one. complete() picks the best pattern, so the
+        # guard margin above is unchanged.
+        self.assertEqual(pair_ratios, [16 / 60])  # 0.266667...
         stranger_cue = set(pool.encode({"token": "qqqv"}))
         false_max = max(
             len(stranger_cue & set(pat)) / len(pat)
@@ -231,7 +252,7 @@ class TestPropagationMargin(unittest.TestCase):
                           ["qqqv", "shows", "north"]))
             self.assertEqual(
                 [s["overlap"] for s in inv["steps"]],
-                [0.0, 1.0, 1.0], f"thr={thr}")
+                [0.0, 0.0, 1.0], f"thr={thr}")
             self.assertFalse(inv["validated"])
             entry, score = _at(
                 tb, "propagation_threshold", thr,
@@ -261,48 +282,66 @@ class TestPropagationMargin(unittest.TestCase):
             self.assertEqual(novel["text"], TEL_NORTH)
 
     def test_first_flips_above_the_plateau(self):
-        # Distinct-start predict flips between 0.34 and 0.4.
+        # Distinct-start predict flips between 0.65 and 0.8 under
+        # pair-coded sequential cues (was between 0.34 and 0.4
+        # with per-token cues).
         distinct = _taught([ACOMP, TEL])
         ok = _at(distinct, "propagation_threshold", 0.34,
                  lambda: distinct.predict_next("the telescope shows"))
         self.assertEqual(ok["mode"], "prediction")
         self.assertEqual(ok["token"], "rings")
-        refused = _at(distinct, "propagation_threshold", 0.4,
+        ok = _at(distinct, "propagation_threshold", 0.65,
+                 lambda: distinct.predict_next("the telescope shows"))
+        self.assertEqual(ok["mode"], "prediction")
+        refused = _at(distinct, "propagation_threshold", 0.8,
                       lambda: distinct.predict_next(
                           "the telescope shows"))
         self.assertEqual(refused["mode"], "no_prediction")
         self.assertEqual(refused["reason"],
                          "no_substrate_validated_candidate")
-        # Disjoint zebra prediction flips between 0.4 and 0.5.
+        # Disjoint zebra prediction no longer flips at 0.5: it
+        # holds even at 1.01 (pair cues self-cover at >= 0.35).
         disjoint = _taught([TEL, ZEBRA])
-        ok = _at(disjoint, "propagation_threshold", 0.4,
+        ok = _at(disjoint, "propagation_threshold", 0.5,
                  lambda: disjoint.predict_next("zebra stripes"))
         self.assertEqual(ok["mode"], "prediction")
         self.assertEqual(ok["token"], "glow")
-        refused = _at(disjoint, "propagation_threshold", 0.5,
-                      lambda: disjoint.predict_next("zebra stripes"))
-        self.assertEqual(refused["mode"], "no_prediction")
-        # Shared-start surfaces hold at 0.5 and flip by 0.65.
+        ok = _at(disjoint, "propagation_threshold", 1.01,
+                 lambda: disjoint.predict_next("zebra stripes"))
+        self.assertEqual(ok["mode"], "prediction")
+        self.assertEqual(ok["token"], "glow")
+        # Shared-start surfaces hold at 0.65 and even at 1.01.
         shared = _taught([TEL, COMP_THE])
-        ok = _at(shared, "propagation_threshold", 0.5,
+        ok = _at(shared, "propagation_threshold", 0.65,
                  lambda: shared.predict_next("the telescope shows"))
         self.assertEqual(ok["mode"], "prediction")
-        refused = _at(shared, "propagation_threshold", 0.65,
-                      lambda: shared.predict_next(
-                          "the telescope shows"))
-        self.assertEqual(refused["mode"], "no_prediction")
+        ok = _at(shared, "propagation_threshold", 1.01,
+                 lambda: shared.predict_next("the telescope shows"))
+        self.assertEqual(ok["mode"], "prediction")
+        self.assertEqual(ok["token"], "rings")
         entry, score = _at(
             shared, "propagation_threshold", 0.65,
             lambda: shared.memory.pool.complete(
                 {"token": "telescope"})[:2])
-        self.assertIsNone(entry)
-        self.assertEqual(round(score, 6), 0.340426)  # 16/47 cue ratio
-        # Above 1.0 every substrate surface refuses at this knob too.
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.content.get("text"), TEL)
+        self.assertEqual(score, 1.0)
+        # At propagation 1.01 the pair-cued surfaces still
+        # validate; the refusal flip comes from
+        # completion_threshold instead.
         novel = _at(shared, "propagation_threshold", 1.01,
+                    lambda: shared.generate_novel())
+        self.assertEqual(novel["mode"], "generated_novel")
+        self.assertEqual(novel["text"], TEL_NORTH)
+        composed = _at(shared, "propagation_threshold", 1.01,
+                       lambda: shared.compose())
+        self.assertEqual(composed["mode"], "composed")
+        self.assertEqual(composed["text"], TEL_NORTH)
+        novel = _at(shared, "completion_threshold", 1.01,
                     lambda: shared.generate_novel())
         self.assertEqual(novel["mode"], "no_novel_generation")
         self.assertEqual(novel["reason"], "no_novel_crossing")
-        composed = _at(shared, "propagation_threshold", 1.01,
+        composed = _at(shared, "completion_threshold", 1.01,
                        lambda: shared.compose())
         self.assertEqual(composed["mode"], "no_composition")
 
@@ -322,9 +361,17 @@ class TestPropagationMargin(unittest.TestCase):
             [TEL, ZEBRA], "propagation_threshold", 0.12, "zebra")
         self.assertEqual(zebra["mode"], "recall")
         self.assertEqual(zebra["text"], ZEBRA)
-        # The composed reply flips to plain recall only at 1.01.
-        flipped = _fresh_respond(
+        # Propagation 1.01 no longer flips the composed reply:
+        # pair cues self-cover their patterns at >= 0.35 with no
+        # propagation. The flip now comes from
+        # completion_threshold 1.01 instead.
+        held = _fresh_respond(
             [TEL, COMP_THE], "propagation_threshold", 1.01,
+            "telescope compass")
+        self.assertEqual(held["mode"], "composed")
+        self.assertEqual(held["text"], TEL_NORTH)
+        flipped = _fresh_respond(
+            [TEL, COMP_THE], "completion_threshold", 1.01,
             "telescope compass")
         self.assertEqual(flipped["mode"], "recall")
         self.assertEqual(flipped["text"], TEL)

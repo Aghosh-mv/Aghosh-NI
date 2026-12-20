@@ -171,14 +171,17 @@ when none passes), ``candidate_evidence`` lists every tried
 candidate with its own bag/sequential verdicts, and
 ``total_drive_spikes`` is the sum of bag + sequential drive
 spikes over every tried candidate (``drive_spikes`` stays the
-reported candidate's bag drive). Sequential drive still uses
-per-token pool codes: attested transitions supply word order
-and sequential drive proves each step fired and completed in
-order -- neither is grammar or semantics. ``predict_next`` likewise drives its prefix and
-candidates in order, but pool codes are still per-token patterns:
-attested transitions supply which token may follow the prefix,
-sequential drive proves each step fired and completed in order --
-neither is grammar or semantics. Composed lines the brain says itself
+reported candidate's bag drive). Sequential drive is pair-coded after the
+first step: step 0 cues ``{"token": tok}`` and scores the best
+token-link pattern, every later step cues ``{"prev": prev,
+"token": tok}`` and scores only pair patterns
+``{"speaker", "prev", "token", "text"}`` from eligible
+sources, so a wrong-order or unattested-adjacency step scores
+0.0 on the substrate itself while attested transitions still
+supply which tokens may follow what -- neither is grammar or
+semantics. ``predict_next`` likewise drives its prefix and
+candidates in order with the same pair-coded sequential
+evidence. Composed lines the brain says itself
 are stored as its own speech and are excluded as future composition
 sources, and a stored composed line is never re-offered as novel.
 A talkable memory-brain that can recombine what it heard, not a
@@ -265,7 +268,13 @@ class TalkableBrain:
         ``"fragment_source": False`` (remembered for recall,
         experience logging, sleep/background replay and novelty,
         but excluded by ``_composition_sources``); the token-link
-        memories are unchanged either way.
+        memories are unchanged either way. Pair-coded links
+        (one ``{"speaker", "prev", "token", "text"}`` pattern
+        per attested adjacency, ``prev=""`` at line start) are
+        stored only when the line is an eligible fragment source
+        and not the brain's own speech, so respond() prompts and
+        own speech store no pair patterns and can never attest
+        an adjacency.
         """
         text = str(text).strip()
         if not text:
@@ -285,6 +294,30 @@ class TalkableBrain:
                 {"speaker": speaker, "token": token, "text": text},
                 emotional_weight=0.6,
             )
+        # Pair-coded links (shipped after the PR #22 probe): one
+        # {"speaker", "prev", "token", "text"} pattern per attested
+        # adjacency in this utterance (prev="" at line start), so
+        # sequential validation can score a step against the pair
+        # pattern its predecessor actually attests. Stored only for
+        # eligible fragment sources -- respond() prompts
+        # (_fragment_source=False) and the brain's own speech
+        # (speaker == self.name) store no pair patterns, so a
+        # prompt-only or own-speech-only adjacency can never become
+        # pair evidence; _composition_sources eligibility and the
+        # main-memory fragment_source flag are unchanged.
+        if _fragment_source and speaker != self.name:
+            pair_tokens = tokenize(text)
+            seen_pairs = set()
+            for pos, token in enumerate(pair_tokens):
+                prev = pair_tokens[pos - 1] if pos > 0 else ""
+                if (prev, token) in seen_pairs:
+                    continue
+                seen_pairs.add((prev, token))
+                self.memory.experience(
+                    {"speaker": speaker, "prev": prev, "token": token,
+                     "text": text},
+                    emotional_weight=0.6,
+                )
         return {"status": "heard", "text": text, "speaker": speaker,
                 "tokens": tokens, "perceived": perceived.get("status")}
 
@@ -461,8 +494,9 @@ class TalkableBrain:
         ``perceive``/recall/sleep use) and recurrently completed over
         the pool synapses there. A token counts as substrate-supported
         when the completed set covers at least
-        ``pool.completion_threshold`` of its best stored token-link
-        pattern; the candidate validates only when every token does.
+        ``pool.completion_threshold`` of its best stored pattern
+        for that token (token-link or pair-coded); the candidate
+        validates only when every token does.
 
         This stores nothing: patterns, entries and memory versions
         are unchanged. The network does spike (drive counters and
@@ -529,34 +563,77 @@ class TalkableBrain:
                 best = overlap
         return round(best, 6)
 
+    def _best_pair_overlap(self, prev, token, completed,
+                           eligible_texts) -> float:
+        """Best eligible pair-coded pattern overlap for one step.
+
+        Only pair patterns whose text is an eligible composition
+        source count: pair patterns are stored only for eligible
+        hear() lines, and this filter keeps any other stored pair
+        pattern (there should be none) from attesting a step.
+        """
+        best = 0.0
+        for entry in self.memory.pool.entries.values():
+            if entry.content.get("token") != token or not entry.pattern:
+                continue
+            if entry.content.get("prev") != prev:
+                continue
+            if entry.content.get("text") not in eligible_texts:
+                continue
+            overlap = len(completed & set(entry.pattern)) / len(entry.pattern)
+            if overlap > best:
+                best = overlap
+        return round(best, 6)
+
     def _sequential_substrate_evidence(self, tokens) -> dict:
         """Drive tokens one at a time, in order, through the unified pool.
 
-        Each step drives that token's pool code (``{"token": tok}``)
-        through ``memory.pool.network`` (== ``brain.network``) via
-        ``drive_and_complete`` and records the spikes plus the best
-        stored-pattern overlap at that step; a step validates at the
-        pool completion threshold, and the sequence validates only
-        when every step does. This stores nothing.
+        Step 0 (no predecessor in the candidate) drives that
+        token's pool code (``{"token": tok}``) and scores the best
+        stored token-link pattern overlap. Every later step
+        drives the pair code ``{"prev": prev, "token": tok}``
+        through ``memory.pool.network`` (== ``brain.network``)
+        via ``drive_and_complete`` and scores only pair-coded
+        patterns ``{"speaker", "prev", "token", "text"}`` whose
+        text is an eligible composition source, so a
+        wrong-order or unattested-adjacency step scores exactly
+        0.0 (no matching pair pattern) while attested steps
+        complete at the pool completion threshold; a step
+        validates at threshold and the sequence validates only
+        when every step does. Each step records ``prev_token``
+        (None at position 0). This stores nothing.
 
-        Honest limit: pool token patterns are still per-token codes,
-        so the order constraint itself comes from the caller checking
-        attested transitions between consecutive tokens -- sequential
-        drive proves the tokens fired and completed in the given
-        order and exposes that evidence; it does not make the pool
-        judge grammar or semantics.
+        Honest limit: pair patterns attest adjacency, not
+        grammar or semantics -- the bag gate remains per-token,
+        step 0 remains token-scored (a lone first token has no
+        predecessor in the candidate to test), and attested
+        transitions in the caller still supply which tokens may
+        follow what.
         """
         pool = self.memory.pool
         threshold = pool.completion_threshold
+        tokens = list(tokens)
+        eligible_texts = {text for text, _toks in
+                          self._composition_sources()}
         steps = []
         total_spikes = 0
         for position, tok in enumerate(tokens):
-            cue_units = set(pool.encode({"token": tok}))
+            prev = tokens[position - 1] if position > 0 else ""
+            if position == 0:
+                cue_units = set(pool.encode({"token": tok}))
+            else:
+                cue_units = set(pool.encode({"prev": prev, "token": tok}))
             driven = pool.drive_and_complete(cue_units)
-            overlap = self._best_token_overlap(tok, driven["completed"])
+            if position == 0:
+                overlap = self._best_token_overlap(tok,
+                                                   driven["completed"])
+            else:
+                overlap = self._best_pair_overlap(
+                    prev, tok, driven["completed"], eligible_texts)
             steps.append({
                 "position": position,
                 "token": tok,
+                "prev_token": prev if position > 0 else None,
                 "drive_spikes": driven["drive_spikes"],
                 "spiked_units": driven["spiked_units"],
                 "cue_units": driven["cue_units"],
@@ -876,9 +953,10 @@ class TalkableBrain:
         a stored-verbatim claim and never semantics. A predicted
         token may repeat a prefix token only when that repeat is
         attested after the prefix -- no general repeated-word
-        grammar is claimed. Pool codes remain per-token patterns, so
-        sequential drive proves the steps fired in order; the order
-        constraint comes from attested transitions.
+        grammar is claimed. Sequential steps after the first are
+        pair-coded, so the substrate itself refuses
+        wrong-order/unattested steps; attested transitions still
+        supply which token may follow the prefix.
         """
         if (not isinstance(max_candidates, int)
                 or isinstance(max_candidates, bool)
@@ -1046,8 +1124,9 @@ class TalkableBrain:
         ``max_candidates`` candidates sequentially. Honest
         boundary unchanged: attested transitions still supply
         which tokens may follow what, and sequential drive only
-        proves each step fired and completed in order with
-        per-token pool codes. Not grammar or semantics;
+        proves each step fired and completed in order
+        (pair-coded after the first step). Not grammar or
+        semantics;
         ``say`` uses this through its generation-driven
         volunteering path (see ``say``); ``respond`` uses this
         through its generated-reply path when no novel crossing
@@ -1209,9 +1288,10 @@ class TalkableBrain:
         evidence and ``total_drive_spikes`` reconciles with the
         pool's own drive counter delta). Honest boundary
         unchanged: last-token attested transitions supply word
-        order and the crossing; sequential/bag drive use per-token
-        pool codes and prove each step fired and completed in
-        order -- not grammar or semantics.
+        order and the crossing; bag drive uses per-token pool
+        codes and sequential drive is pair-coded after the first
+        step, proving each step fired and completed in order --
+        not grammar or semantics.
         """
         for value, name in ((max_tokens, "max_tokens"),
                             (max_candidates, "max_candidates"),
