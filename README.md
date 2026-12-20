@@ -208,3 +208,32 @@ attested contiguous transitions in candidate search
 unknown_prefix) while substrate evidence reports per-token
 completion in the order driven. Pins:
 `tests/test_order_sensitivity.py`.
+
+Other pool thresholds (probe-first sweep on the same machine;
+defaults unchanged at `min_cue_overlap=0.25` and
+`propagation_threshold=0.12`): the stranger guard was swept over
+0.0-1.01 on canonical fresh brains (distinct/shared/disjoint teach
+sets, stranger cues, after sleep, own-speech-blocked). A true
+one-token cue covers 16/47 = 0.340425... of its token-link pattern
+in every state probed, while a stranger cue's best false ratio over
+all patterns is 0.042553... fresh and 0.063829... blocked, so
+pool-complete verdicts are identical for every threshold in
+(0.063829..., 0.340425...] and 0.25 sits at least 0.186 above the
+false maximum and 0.090 below the true minimum. At 0.0 the guard is
+erased and a stranger cue falsely completes and recalls (score
+0.717391 fresh); above 0.340425... pool complete() itself refuses
+the true cue, but fresh chat recall still answers via the
+hippocampal fallback, and compose/generate_novel never read this
+threshold (identical at 1.01). The propagation threshold was swept
+over 0.0-1.01 on the same states plus substrate-evidence surfaces:
+chosen lines, refusals and verdicts are identical for every value
+in [0.0, 0.34] -- 0.12 sits inside that plateau -- with first flips
+for distinct-start predict_next between 0.34 and 0.4, disjoint
+predict_next between 0.4 and 0.5, and shared-start surfaces
+between 0.5 and 0.65. No value strictly improves separation:
+invented tokens and the disjoint crossing token score 0.0 at every
+setting, and false first-step propagation scores fresh (max
+0.18-0.27) already exceed 0.12, so top-k ranking by score against
+the true pattern's units plus the 0.35 completion gate do the
+selecting, not this threshold alone. Margin and flip pins:
+`tests/test_other_thresholds.py`.
