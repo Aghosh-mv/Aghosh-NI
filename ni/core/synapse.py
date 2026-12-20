@@ -42,8 +42,14 @@ class SynapticTrace:
         the wall clock deleted every simulated spike on the first step.
         """
         now = now_ms if now_ms is not None else time.time() * 1000
-        self.pre_spikes = [t for t in self.pre_spikes if now - t < max_age_ms]
-        self.post_spikes = [t for t in self.post_spikes if now - t < max_age_ms]
+        # Fast path (output-identical): now - t is largest at the
+        # smallest t, so if the oldest entry is still fresh every
+        # entry is fresh and the filter below would keep the whole
+        # list. Only rebuild when something is actually stale.
+        if self.pre_spikes and now - min(self.pre_spikes) >= max_age_ms:
+            self.pre_spikes = [t for t in self.pre_spikes if now - t < max_age_ms]
+        if self.post_spikes and now - min(self.post_spikes) >= max_age_ms:
+            self.post_spikes = [t for t in self.post_spikes if now - t < max_age_ms]
 
 
 class Synapse:
@@ -134,6 +140,17 @@ class Synapse:
 
     def _strengthen(self, dt: float):
         """Strengthen synapse (LTP)."""
+        # Zero-plasticity fast path (output-identical): with
+        # plasticity_rate == 0 the computed dw is +/-0.0, and for a
+        # non-zero weight inside [weight_min, weight_max] adding it
+        # and clamping returns the weight unchanged. Count and clock
+        # still move exactly as before. The weight != 0 guard keeps
+        # the -0.0 sign edge on the original path.
+        if (self.plasticity_rate == 0.0 and self.weight != 0.0
+                and self.weight_min <= self.weight <= self.weight_max):
+            self.strengthen_count += 1
+            self.last_plasticity_time = time.time() * 1000
+            return
         # STDP rule: strength increases when pre fires before post
         dw = self.A_plus * math.exp(-dt / self.tau_plus)
 
@@ -150,6 +167,14 @@ class Synapse:
 
     def _weaken(self, dt: float):
         """Weaken synapse (LTD)."""
+        # Zero-plasticity fast path (output-identical); see
+        # _strengthen. subtracting +/-0.0 from a non-zero in-bounds
+        # weight and clamping is the identity.
+        if (self.plasticity_rate == 0.0 and self.weight != 0.0
+                and self.weight_min <= self.weight <= self.weight_max):
+            self.weaken_count += 1
+            self.last_plasticity_time = time.time() * 1000
+            return
         # STDP rule: strength decreases when post fires before pre
         dw = self.A_minus * math.exp(-dt / self.tau_minus)
 

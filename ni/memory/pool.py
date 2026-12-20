@@ -59,12 +59,41 @@ def pool_id(index: int) -> str:
     return f"{POOL_PREFIX}{index}"
 
 
+_PARSE_POOL_ID_CACHE: dict = {}
+_PARSE_POOL_ID_CACHE_LIMIT = 8192
+
+
 def _parse_pool_id(neuron_id: str):
-    """Pool index for ids like ``pool_17``, else None."""
+    """Pool index for ids like ``pool_17``, else None.
+
+    Pure function of its argument, so results are memoised in a
+    bounded module cache (cleared wholesale at the limit). The
+    cache is benign under the background consolidator thread:
+    concurrent readers/writers only ever store the same value a
+    direct computation would return, and CPython dict operations
+    are atomic under the GIL. Unhashable inputs fall through to
+    the direct computation, exactly as before.
+    """
+    try:
+        return _PARSE_POOL_ID_CACHE[neuron_id]
+    except KeyError:
+        pass
+    except TypeError:
+        # Unhashable input (e.g. a list): compute directly below
+        # without touching the cache.
+        if not isinstance(neuron_id, str) or not neuron_id.startswith(POOL_PREFIX):
+            return None
+        suffix = neuron_id[len(POOL_PREFIX):]
+        return int(suffix) if suffix.isdigit() else None
     if not isinstance(neuron_id, str) or not neuron_id.startswith(POOL_PREFIX):
-        return None
-    suffix = neuron_id[len(POOL_PREFIX):]
-    return int(suffix) if suffix.isdigit() else None
+        result = None
+    else:
+        suffix = neuron_id[len(POOL_PREFIX):]
+        result = int(suffix) if suffix.isdigit() else None
+    if len(_PARSE_POOL_ID_CACHE) >= _PARSE_POOL_ID_CACHE_LIMIT:
+        _PARSE_POOL_ID_CACHE.clear()
+    _PARSE_POOL_ID_CACHE[neuron_id] = result
+    return result
 
 
 def _field_winners(field_text: str, pool_size: int, winners: int) -> set:
@@ -217,13 +246,15 @@ class PoolMemory:
         """
         active = sorted(pattern)
         seen = 0
+        synapses_get = self.network.synapses.get
         for i in active:
             pre = pool_id(i)
+            pre_prefix = pre + "->"
             for j in active:
                 if i == j:
                     continue
                 post = pool_id(j)
-                syn = self.network.synapses.get(f"{pre}->{post}")
+                syn = synapses_get(pre_prefix + post)
                 if syn is None:
                     syn = self.network.add_synapse(pre, post,
                                                    weight=min(1.0, rate))
@@ -358,17 +389,21 @@ class PoolMemory:
         k = min(k, self.pool_size)
         current = set(cue)
         network = self.network
+        neurons_get = network.neurons.get
+        synapses_get = network.synapses.get
         for _ in range(steps):
             scores: dict[int, float] = {}
             for i in current:
-                neuron = network.neurons.get(pool_id(i))
+                pre_id = pool_id(i)
+                neuron = neurons_get(pre_id)
                 if neuron is None:
                     continue
+                pre_prefix = pre_id + "->"
                 for post_id, _w_at_creation in neuron.outgoing:
                     j = _parse_pool_id(post_id)
                     if j is None or j >= self.pool_size:
                         continue
-                    syn = network.synapses.get(f"{pool_id(i)}->{post_id}")
+                    syn = synapses_get(pre_prefix + post_id)
                     if syn is None:
                         continue
                     scores[j] = scores.get(j, 0.0) + syn.weight

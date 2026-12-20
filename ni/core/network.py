@@ -160,9 +160,11 @@ class NeuralNetwork:
             total_input = pending.pop(neuron.id, 0.0)
             # Synaptic input from recently spiked pre-neurons.
             for pre_id, _ in neuron.incoming:
-                synapse_id = f"{pre_id}->{neuron.id}"
-                if synapse_id in self.synapses and pre_id in recently_spiked:
-                    total_input += self.synapses[synapse_id].transmit() * self.synaptic_gain
+                if pre_id not in recently_spiked:
+                    continue
+                syn = self.synapses.get(f"{pre_id}->{neuron.id}")
+                if syn is not None:
+                    total_input += syn.transmit() * self.synaptic_gain
 
             # Update membrane potential
             spiked = neuron.receive_input(total_input, self.dt)
