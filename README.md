@@ -149,3 +149,17 @@ single CPU the background thread shares the GIL, so turns during a
 large consolidation stay correct but slow. Bounded benchmark:
 `python examples/background_load.py`; invariant tests:
 `tests/test_background_load.py`.
+
+Identical-output speedup (same 1-CPU development machine; behaviour,
+counters and floating-point summation order unchanged -- only wasted
+work removed: a prune() fast path, a zero-plasticity STDP fast path,
+recently-spiked-first filtering in step(), prefix hoists in the pool
+propagate/Hebbian loops, and a bounded memo cache for the pure
+_parse_pool_id function): consolidating an n=25 snapshot dropped
+from ~14.8s to ~7.1s with identical replayed counts and drive
+spikes (25 / 10,340), and canonical generation/search workloads
+ran ~1.5-2.4x faster with identical texts, drive calls and spike
+totals. The snapshot deepcopy is untouched and still taken
+synchronously in request(); consolidation cost beyond these proven
+identity cuts remains. Identity pins:
+`tests/test_identical_output_speedup.py`.
