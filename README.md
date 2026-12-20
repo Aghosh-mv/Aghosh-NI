@@ -164,6 +164,30 @@ synchronously in request(); consolidation cost beyond these proven
 identity cuts remains. Identity pins:
 `tests/test_identical_output_speedup.py`.
 
+Consolidation cost with pair storage (probe-first, same machine;
+version and behaviour unchanged): with pair patterns live, each
+taught 4-token line stores 9 patterns (main + 4 token-links +
+4 pair-links), so 2/4/6/8 lines give 18/36/54/72 patterns and
+21,040/37,894/51,664/63,708 recurrent synapses. Measured
+snapshot / consolidate / swap-with-2-tail-lines times were
+0.48/0.94/1.36/2.00s, 2.37/14.12/32.63/61.53s and
+4.01/10.37/15.65/18.97s, with first/mid/last/tail recall and
+stranger refusal correct at every size -- the synchronous
+snapshot deepcopy itself stays comparatively cheap, while replay
+consolidation (49,516 strengthenings at n=2,
+201,170 at n=8) and tail replay on swap dominate and grow
+superlinearly. The one shipped cut removes a dead computation in
+`PoolMemory.consolidate`: it completed a 50% subsample via
+`_propagate` and discarded the result unused (`_propagate` is
+pure read-only scoring, so removal is output-identical -- proven
+by a full-state fingerprint over synapses, neurons, patterns,
+entries and completions, identical before and after). Post-cut
+consolidate times (2.56/14.88/33.81/59.72s) are within noise of
+pre-cut, so no timing gain is claimed; the remaining cost is the
+spiking replay drive itself. The synchronous snapshot in
+`request()` was not moved. Pins:
+`tests/test_consolidation_cost.py`.
+
 Completion-threshold calibration (probe-first sweep on the same
 machine; default unchanged at 0.35): the pool completion threshold
 was swept over 0.0-1.01 on canonical fresh brains (distinct- and

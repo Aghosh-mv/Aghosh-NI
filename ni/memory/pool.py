@@ -513,10 +513,13 @@ class PoolMemory:
     def consolidate(self) -> dict:
         """Sleep step: replay every pattern through the unified pool.
 
-        Each pattern is (a) completed from a 50% subsample over the
-        synapse weights, (b) re-strengthened at half rate in the
-        network synapse store, and (c) driven through the spiking
+        Each pattern is (a) re-strengthened at half rate in the
+        network synapse store, and (b) driven through the spiking
         network (its neurons fire; ``drive_spikes`` counts them).
+        (An earlier version also completed a 50% subsample here and
+        discarded the result unused; that dead computation was
+        removed as an identical-output cut — see
+        tests/test_consolidation_cost.py.)
         Near-zero synapses are pruned from the network. Returns
         stats so think()/sleep() can report non-cosmetic work.
         """
@@ -524,15 +527,9 @@ class PoolMemory:
         strengthenings = 0
         drive_spikes = 0
         for mid, pat in list(self.patterns.items()):
-            # Replay: start from a 50% subsample (deterministic) and
-            # let the pool complete it, then Hebbian-strengthen the
-            # completed set. This is the hippocampal replay loop in
-            # miniature.
-            ordered = sorted(pat)
-            half = set(ordered[::2]) if len(ordered) > 2 else set(ordered)
-            completed = self._propagate(half, steps=3)
-            # Strengthen the full original pattern (what was learned),
-            # at half rate so encoding stays dominant.
+            # Hippocampal replay loop in miniature: strengthen the
+            # full original pattern (what was learned), at half rate
+            # so encoding stays dominant, then drive it below.
             dp = self._hebbian_strengthen(pat, self.learn_rate * 0.5)
             strengthenings += dp
             # Replay through the substrate: fire the pattern's
