@@ -39,7 +39,12 @@ Measured margins:
   disjoint and after-sleep probes; the default 0.12 sits inside
   that plateau. First flips under the pair-coded sequential
   cues shipped after this sweep: distinct-start predict_next
-  between 0.65 and 0.8; disjoint predict_next("zebra stripes")
+  between 0.65 and 0.8 before the scoped start-pair gate; under
+  that gate the distinct-start prediction holds at 0.8 and 1.01
+  (step-0 pair cue self-covers), and a probe holds even at
+  propagation_threshold 1000.0 with degraded overlaps
+  (the=0.5, telescope=0.516667, shows=0.52459, rings=0.516667 at
+  >= 3.0, still >= 0.35); disjoint predict_next("zebra stripes")
   and shared-start predict/complete surfaces do not flip even
   at 1.01, because a pair cue's own units already cover at
   least 0.35 of its pair pattern with no propagation -- the
@@ -282,9 +287,14 @@ class TestPropagationMargin(unittest.TestCase):
             self.assertEqual(novel["text"], TEL_NORTH)
 
     def test_first_flips_above_the_plateau(self):
-        # Distinct-start predict flips between 0.65 and 0.8 under
-        # pair-coded sequential cues (was between 0.34 and 0.4
-        # with per-token cues).
+        # Distinct-start predict flipped between 0.65 and 0.8
+        # under pair-coded sequential cues (was between 0.34 and
+        # 0.4 with per-token cues) before the scoped start-pair
+        # gate. Under the scoped gate step 0 is pair-cued (the
+        # is an attested line start), so the prediction holds at
+        # 0.8 and 1.01; a probe holds even at 1000.0 with degraded
+        # overlaps still >= 0.35 (the=0.5, telescope=0.516667,
+        # shows=0.52459, rings=0.516667 at >= 3.0).
         distinct = _taught([ACOMP, TEL])
         ok = _at(distinct, "propagation_threshold", 0.34,
                  lambda: distinct.predict_next("the telescope shows"))
@@ -293,12 +303,16 @@ class TestPropagationMargin(unittest.TestCase):
         ok = _at(distinct, "propagation_threshold", 0.65,
                  lambda: distinct.predict_next("the telescope shows"))
         self.assertEqual(ok["mode"], "prediction")
-        refused = _at(distinct, "propagation_threshold", 0.8,
-                      lambda: distinct.predict_next(
-                          "the telescope shows"))
-        self.assertEqual(refused["mode"], "no_prediction")
-        self.assertEqual(refused["reason"],
-                         "no_substrate_validated_candidate")
+        held = _at(distinct, "propagation_threshold", 0.8,
+                   lambda: distinct.predict_next(
+                       "the telescope shows"))
+        self.assertEqual(held["mode"], "prediction")
+        self.assertEqual(held["token"], "rings")
+        held = _at(distinct, "propagation_threshold", 1.01,
+                   lambda: distinct.predict_next(
+                       "the telescope shows"))
+        self.assertEqual(held["mode"], "prediction")
+        self.assertEqual(held["token"], "rings")
         # Disjoint zebra prediction no longer flips at 0.5: it
         # holds even at 1.01 (pair cues self-cover at >= 0.35).
         disjoint = _taught([TEL, ZEBRA])

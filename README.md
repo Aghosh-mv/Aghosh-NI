@@ -353,3 +353,60 @@ starts). Token-scored step 0 is what lets mid-line fragment
 prefixes work by design, so this chunk ships the measured pins
 only, with zero behaviour change. Pins:
 `tests/test_start_pair_gate.py`.
+
+Scoped start-pair gate shipped (version 0.16.0): sequential
+step 0 is pair-scored against eligible line-start pair patterns
+(cue {"prev": "", "token": tok}) only when the first token is
+attested as a line start in an eligible composition source.
+When it is not, step 0 keeps the exact pre-existing token cue
+and token scoring bit-identical. That scope is the whole
+design: the naive every-sequence gate probed above separated
+perfectly at the unchanged 0.35 (correct/crossing starts 1.0
+fresh and after sleep, own-speech-blocked a=0.762712 / the=0.75,
+disjoint zebra=0.983333, attested non-starts and invented tokens
+exactly 0.0) but flipped canonical mid-line predictions
+(`predict_next("shows")` and `predict_next("telescope")` from
+prediction to no_prediction / no_substrate_validated_candidate).
+Mid-line fragment prefixes are not line-start claims, so they
+keep token-scored step 0 and judge from the second token on;
+line-start generation (compose candidates and the
+generate_novel paths always build from attested starts, and
+generate prefixes always start at one) now substrate-proves
+its first token against line-start pair patterns too.
+Every canonical spoken line/mode is identical to the
+pre-change brain (fresh distinct/shared/disjoint, after sleep
+and own-speech-blocked: predict_next fragments and line-start
+prefixes, generate / generate_novel / compose, the repeated
+`respond("a")` sequence still crossing at turn 8, and a
+ten-turn `say()` sequence). All eight demos exit 0 with 240
+lines before and after: seven files byte-identical, and
+background_load differs only in timing values (counters,
+recall, stranger hits and versions identical). The only
+evidence moves are step-0 overlaps on attested-start
+sequences: fresh and after sleep still 1.0; own-speech-blocked
+a 1.0 -> 0.762712 and the 1.0 -> 0.75; disjoint zebra token-
+scored 0.978261 -> pair-scored 0.983333; the replacement-
+variant probe brain token-scored 0.779661 -> pair-scored 1.0
+-- verdicts unchanged everywhere. Thresholds 0.35 / 0.25 /
+0.12 are unchanged, as are prompt/own-speech eligibility
+(attested starts are derived from the same eligible
+`_composition_sources()`, so prompt-only and own-speech-only
+starts get no line-start pair evidence), the PR #17 mirror
+semantics and the PR #18 summation order (the change is only
+the step-0 dispatch in `_sequential_substrate_evidence`).
+Measured pin updates with the gate: the threshold-sweep true
+minimum is now 0.983333 (plateau (0, 0.983333], 0.35 at least
+0.633 below it), and distinct-start predict_next now holds at
+propagation thresholds 0.8 and 1.01 (pair cue self-covers;
+a probe holds even at 1000.0 with degraded overlaps still
+>= 0.35) instead of flipping between 0.65 and 0.8. Version
+bumps to 0.16.0 because the shipped evidence behaviour
+changes even though spoken lines do not. Pins:
+`tests/test_scoped_start_gate.py`, with re-derived pins in
+`tests/test_brain.py` (package version),
+`tests/test_order_sensitivity.py` (blocked/disjoint step-0
+overlaps), `tests/test_threshold_sweep.py` (zebra margin),
+`tests/test_other_thresholds.py` (propagation holds at 0.8
+and 1.01) and `tests/test_transition_coded_probe.py`
+(replacement-variant step 0). Still attested adjacency, not
+grammar or semantics; the bag gate remains per-token.

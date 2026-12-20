@@ -36,8 +36,10 @@ This chunk ships the pair-addition storage with the two
 delimiters pinned in tests/test_pair_coded_storage.py: pair
 patterns are stored only for eligible fragment sources
 (respond() prompts and own speech store none), and sequential
-step 0 stays token-scored while later steps are pair-cued and
-pair-scored. The simulation helpers below therefore describe
+step 0 is pair-scored for attested line starts under the
+scoped start-pair gate (0.16.0) and token-scored otherwise,
+while later steps are pair-cued and pair-scored. The simulation
+helpers below therefore describe
 the shipped storage: ``hear()`` now stores the pair patterns
 the PR #22 probe added by hand, so ``pair_add`` in ``_taught``
 is a no-op kept only to mark the historical comparison, and
@@ -269,13 +271,15 @@ class TestReplacementVariantMargin(unittest.TestCase):
         self.assertEqual(min(ratios.values()), 0.25)
         self.assertLess(max(ratios.values()), 0.28)
         # Shipped sequential evidence on replacement storage:
-        # step 0 is token-scored over the prev-coded patterns
-        # (0.779661, no longer the pinned exact 1.0), later steps
+        # step 0 is pair-scored over the prev-coded line-start
+        # pattern under the scoped start-pair gate (0.16.0; "a"
+        # is an attested line start, full cover 1.0 -- was the
+        # token-scored 0.779661 before the gate), later steps
         # are pair-scored and complete. The replacement variant's
         # margin problem is the cue-ratio collapse above.
         validated, overlaps = _baseline_seq(tb, ACOMP.split())
         self.assertTrue(validated)
-        self.assertEqual(overlaps, [0.779661, 0.984127, 1.0, 0.983871])
+        self.assertEqual(overlaps, [1.0, 0.984127, 1.0, 0.983871])
         # Pair-cued scoring on the same storage separates (probe).
         ok, ov = _pair_seq(tb, REVERSED_TEL, "pair")
         self.assertFalse(ok)
