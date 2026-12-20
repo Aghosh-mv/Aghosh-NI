@@ -330,3 +330,26 @@ Pins: `tests/test_pair_coded_storage.py`, with re-derived pins in
 and the turn-eight timing pin in `tests/test_generation_replies.py`.
 Still attested adjacency,
 not grammar or semantics; the bag gate remains per-token.
+
+Start-pair step-0 probe (probe-first; behaviour unchanged, version
+stays 0.15.0): sequential step 0 is still token-scored, so a
+sequence starting with an attested-but-non-start token passes
+step 0 (shipped [shows, north] validates at [1.0, 0.983871], a
+reversed line passes step 0 before failing every pair step).
+Scoring step 0 against line-start pair patterns instead (cue
+{"prev": "", "token": tok}, eligible pair patterns only) separates
+perfectly at the unchanged 0.35 on canonical brains: correct and
+crossing starts score 1.0 fresh and after sleep (own-speech-blocked
+a=0.762712, the=0.75; disjoint zebra=0.983333), every attested
+non-start token scores exactly 0.0, invented tokens 0.0. Shipping
+that gate naively, though, also gates predict_next fragment
+prefixes -- the same function validates prefix+candidate -- and
+flips canonical mid-line predictions: predict_next("shows") and
+predict_next("telescope") go from prediction to no_prediction /
+no_substrate_validated_candidate (monkeypatch simulation;
+generate / generate_novel / compose spoken lines are unchanged
+fresh, and those searches already only build from attested
+starts). Token-scored step 0 is what lets mid-line fragment
+prefixes work by design, so this chunk ships the measured pins
+only, with zero behaviour change. Pins:
+`tests/test_start_pair_gate.py`.
