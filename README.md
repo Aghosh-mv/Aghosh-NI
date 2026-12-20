@@ -163,3 +163,21 @@ totals. The snapshot deepcopy is untouched and still taken
 synchronously in request(); consolidation cost beyond these proven
 identity cuts remains. Identity pins:
 `tests/test_identical_output_speedup.py`.
+
+Completion-threshold calibration (probe-first sweep on the same
+machine; default unchanged at 0.35): the pool completion threshold
+was swept over 0.0-1.01 on canonical fresh brains (distinct- and
+shared-start teach sets, disjoint lines, stranger/false cues,
+after sleep, exhausted-seed and own-speech-blocked states). Every
+canonical true substrate overlap measured exactly 1.0 -- except one
+`predict_next("zebra stripes")` step at 0.978261 -- while
+invented-token evidence overlaps measured 0.0 and a stranger pool
+cue scored 0.0 at every threshold (stopped by the
+`min_cue_overlap` guard, not by this threshold). Chosen lines,
+refusals and evidence verdicts are identical for every threshold
+in (0, 0.978261]; flips appear only above the measured true
+minimum, and at 0.0 a zero-overlap invented step would validate.
+So 0.35 sits inside the measured separating plateau, at least
+0.35 above the false maximum and at least 0.628 below the true
+minimum, and no default change was justified. Margin and flip
+pins: `tests/test_threshold_sweep.py`.
