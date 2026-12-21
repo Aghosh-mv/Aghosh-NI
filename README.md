@@ -446,3 +446,58 @@ that call order). Exact overlaps are pinned in probed call order --
 pool drives are stateful. Still attested adjacency, not grammar or
 semantics; the bag gate remains per-token. Pins:
 `tests/test_scoped_longitudinal_probe.py` (8 tests).
+
+Sleep-mid crossing mechanism (probe-first; behaviour unchanged,
+version stays 0.16.0): PR #27 measured that a sleep after turn 4
+removes the fresh turn-8 novel crossing in repeated respond("a")
+and left the mechanism open. This chunk pins it and ships
+tests/docs only -- zero code change, thresholds 0.35 / 0.25 /
+0.12 unchanged, prompt/own-speech eligibility, the PR #17
+mirror semantics and the PR #18 summation order untouched.
+
+Mechanism: recall wins earlier (not candidate gone, not
+substrate failure). Fresh, pre-turn-8 the best pool completion
+for cue {"token": "a"} flips to the brain's own ACOMP token-link
+entry (raw 0.875) as the user entry decays 1.0 -> 0.956522 ->
+0.913043 on turns 5-7; _recall_by_tokens filters own speech and
+pool recall returns only that single best entry, so recall is
+None and respond() reaches generate_novel, which crosses to
+"a compass shows rings" (validated CROSS sequential overlaps
+[0.762712, 0.746032, 0.754098, 0.533333] in probed call order).
+With a sleep after turn 4 the best completion stays the user
+ACOMP token-link, frozen at raw 0.956522 before turns 6, 7 and
+8 alike -- frozen by sleep replay strengthening (46 patterns
+replayed, 118428 strengthenings, synapse count unchanged at
+25720, 0 pruned). The crossing candidate still generates and
+validates when called directly (generate_novel succeeds, CROSS
+[0.762712, 0.746032, 0.754098, 0.766667]), but respond() never
+reaches generation because recall wins; turns 9-12 still recall
+ACOMP and recall "a" takes over from turn 13, extending to
+turn 48 with no crossing (12 ACOMP recalls, then "a" 36 times).
+Sleep-position sweep (24 turns each, cycles=1): a sleep at any
+point before the crossing removes it -- k=0: 14 ACOMP recalls,
+"a" from 15; k=1,2: 13, from 14; k=3,4: 12, from 13; k=5,6: 11,
+from 12; k=7: 10, from 11 (same shift turn as fresh, no
+crossing); k=8 (after the crossing): crossing at 8 kept, "a"
+from 9. Doubling the k=4 sleep (cycles=2) gives the identical
+24-turn sequence.
+
+Design decision: tests/docs only, acceptable consolidation
+behaviour recorded, not a defect and not a replay fix. At k=0
+the taught brain has 18 patterns, all distinct, and no prompts
+or own speech exist yet, so replay-dedupe or prompt-exclusion
+"fixes" are provably no-ops there, yet the crossing is still
+absent (and direct generate_novel still crosses at k=0) -- no
+minimal replay change can restore consistency without moving
+the canonical sleep evidence pins. Sleep strengthening the
+user-taught pattern so recall keeps answering from user memory
+longer is the recorded behaviour; the prompt "a" memory
+eventually wins (the same endpoint as fresh), direct generation
+still crosses, say() sleep-mid spoken lines are unchanged
+(PR #27) and blocked-across-sleep evidence degrades but
+validates (PR #27). The fresh turn-8 crossing is itself an
+emergent own-blocking fallback, not a designed per-turn target.
+Exact overlaps are pinned in probed call order -- pool drives
+are stateful. Still attested adjacency, not grammar or
+semantics; the bag gate remains per-token. Pins:
+`tests/test_sleep_mid_crossing.py` (3 tests).
