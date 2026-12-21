@@ -501,3 +501,72 @@ Exact overlaps are pinned in probed call order -- pool drives
 are stateful. Still attested adjacency, not grammar or
 semantics; the bag gate remains per-token. Pins:
 `tests/test_sleep_mid_crossing.py` (3 tests).
+
+Trigram/context-2 probe (probe-first; behaviour unchanged, version
+stays 0.16.0): the shipped sequential gate is pair-coded -- step 0
+scoped start-pair, later steps {prev, token} -- so it attests
+adjacency only. This chunk measures whether context-2 evidence
+beyond attested pairs can separate wrong-context splices from
+legitimate novel crossings, and ships tests/docs only: zero code
+change, thresholds 0.35 / 0.25 / 0.12 unchanged, prompt/own-speech
+eligibility, the PR #17 mirror semantics and the PR #18 summation
+order untouched. Simulated trigram scoring (probe/test definition,
+nowhere shipped): hypothetical {"prev2", "prev", "token"} entries,
+one per distinct taught triple, stored probe-only after hear();
+each candidate step drives the {prev2, prev, token} cue and takes
+the best live completion overlap over entries matching the fields
+exactly (hard; 0.0 if none) -- the same method _best_pair_overlap
+uses for pairs, with prev2="" before position 1. A soft variant
+scores a prev+token match at overlap * (2/3) when prev2 does not
+match.
+
+Canonical teach ("a compass shows north" + "the telescope shows
+rings"), fresh and after 1 sleep (cycles=1) identically: shipped
+pair overlaps are unchanged by sleep (correct lines
+[1.0, 0.984127, 0.95082, 0.983871] and all-1.0, crossings
+[1.0, 1.0, 1.0, 0.983871] and [1.0, 0.984127, 0.95082, 1.0], reversed
+and unattested steps 0.0 after step 0, invented [0.0, 0.0,
+0.983871]). Hard trigram keeps the correct lines at 1.0 but scores
+exactly 0.0 at the crossing junction of both legitimate novel
+crossings ("the telescope shows north", "a compass shows rings") --
+their junction triples are unattested by construction -- fresh and
+after sleep alike. Soft trigram passes those crossings at junction
+0.554113 / 0.54955. A live monkeypatch simulation (sequential
+evidence replaced by the simulated scores) confirms the spoken
+effect: hard refuses both crossings (no_novel_generation /
+no_novel_crossing, verbatim generate still works), soft reproduces
+both shipped crossings and the verbatim line exactly.
+
+Splice discrimination, measured honestly: on a taught 4-line grid
+(compass/north and telescope/rings bundles, both determiners, both
+adverbs) every adjacent pair of all 16 slot recombinations is
+attested, and the shipped pair gate passes 16/16 (minima >=
+0.777778). Hard trigram passes exactly the 8 lines whose
+(noun, shows, value) triple was taught and scores the other 8
+junctions exactly 0.0; soft passes 16/16 (unattested junctions
+0.488263 / 0.5). So hard trigram separates attested triples from
+unattested triples -- it does not separate incoherent splices from
+legitimate novel crossings, because both are unattested triples
+and both score 0.0, exactly as the canonical crossings do. Soft at
+0.35 adds no discrimination over the pair gate on any measured
+case (canonical, grid, reversed/invented controls all agree with
+pair verdicts). Soft only as ranking would reorder grid candidates
+(attested bundles soften to >= 0.855263 step minima, unattested
+junctions <= 0.554113) and change shipped grid spoken lines, so it
+is not proven safe either; the canonical-crossing (0.54955 /
+0.554113) vs grid-splice (0.488263 / 0.5) soft gap is a post-hoc
+~0.05 margin on four junction values, not a proven threshold.
+Storage cost of the simulation for reference: canonical patterns
+18 -> 26, synapses 20572 -> 30098 (grid 44 -> 64 patterns); sleep
+replays 26 with 96284 strengthenings on the trigram-added brain.
+
+Design decision: tests/docs only, pair gate stands. A hard trigram
+gate at 0.35 kills novelty by construction; soft/ranking variants
+either add no discrimination or are unproven against the canonical
+spoken lines. The expensive blocked-x30 sleep-2 probe was not
+redone (still cap-hit/unpinned, disclosed in PR #27/#28); blocked
+state is untouched in this chunk. Exact overlaps are pinned in
+probed call order -- pool drives are stateful. Still attested
+adjacency-plus-context, not grammar or semantics; the bag gate
+remains per-token. Pins: `tests/test_trigram_context_probe.py`
+(6 tests).
