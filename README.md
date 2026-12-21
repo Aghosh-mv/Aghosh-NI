@@ -570,3 +570,62 @@ probed call order -- pool drives are stateful. Still attested
 adjacency-plus-context, not grammar or semantics; the bag gate
 remains per-token. Pins: `tests/test_trigram_context_probe.py`
 (6 tests).
+
+Soft trigram ranking generalisation probe (probe-first; behaviour
+unchanged, version stays 0.16.0): PR #29 left a post-hoc ~0.05 soft
+gap on compass/telescope vocab between legitimate crossing
+junctions (0.54955 / 0.554113) and grid-splice junctions
+(0.488263 / 0.5). This chunk tests whether that margin generalises
+to held-out H1 constructions -- determiners this/that, nouns
+lantern/mirror, verb glows, values amber/silver, adverbs
+brightly/softly, invented token pumpkin -- and ships tests/docs
+only: zero code change, thresholds 0.35 / 0.25 / 0.12 unchanged,
+prompt/own-speech eligibility, the PR #17 mirror semantics and
+the PR #18 summation order untouched. Scoring is the same
+simulated definition as PR #29 (probe-only {prev2, prev, token}
+entries; hard = exact prev2 match else 0.0; soft = overlap if
+prev2 matches else overlap * (2/3)).
+
+Canonical 4-token teach ("this lantern glows amber" + "that mirror
+glows silver"), fresh and after 1 sleep identically: the shipped
+pair gate passes both correct lines and both value-only crossings
+at [1.0, 1.0, 1.0, 1.0], and refuses reversed, unattested-pair and
+invented-pumpkin controls. Hard trigram again scores exactly 0.0
+at both crossing junctions; soft passes them at 0.533333 /
+0.542222. On the held-out 5-token grid (both bundles taught with
+both determiners and both adverbs) the pair gate passes all 16
+recombinations (minima >= 0.790323), hard trigram passes exactly
+the 8 taught-bundle lines, and soft passes 16/16. Grid soft
+junctions separate taught from unattested triples widely (taught
+0.921053-1.0, unattested 0.5-0.531532, gap 0.389521) -- but that is
+taught-vs-unattested, trivially, because soft equals hard when
+prev2 matches. The 3-token shape ("lantern glows amber" + "mirror
+glows silver") repeats the pattern: pair passes both crossings at
+all-1.0, hard junction 0.0, soft junctions 0.54955 / 0.542222;
+reversed and invented controls refuse under both scores.
+
+Verdict: the PR #29 margin does not generalise as a
+crossing-vs-splice discriminator. Legitimate crossings and bad
+splices are both unattested triples and land in the same
+~0.50-0.55 soft band: the nearest held-out canonical crossing
+(0.533333) sits only 0.001801 above the grid unattested-splice
+maximum (0.531532; second crossing gap 0.01069), against the
+~0.04955 post-hoc gap in PR #29 -- and that nearest comparison
+already crosses different teach shapes (2-line 4-token canonical
+vs 4-line 5-token grid). Simulation storage for reference:
+canonical patterns 18 -> 26, synapses 20114 -> 30252 (grid
+44 -> 64 patterns, 34244 -> 48410 synapses; 3-token 14 -> 20,
+15770 -> 22768); sleep replays 18 with 50646 strengthenings on
+the pair brain and 26 with 95212 on the trigram-added canonical
+brain, with every canonical value identical after sleep.
+
+Design decision: tests/docs only, pair gate stands, and no future
+scoped soft-ranking gate should be built on this margin alone --
+any threshold separating held-out crossings from held-out splices
+here would be razor-thin and post-hoc. The expensive blocked-x30
+sleep-2 probe was not redone (still cap-hit/unpinned, disclosed
+in PR #27/#28/#29); blocked state is untouched in this chunk.
+Exact overlaps are pinned in probed call order -- pool drives are
+stateful. Still attested adjacency-plus-context, not grammar or
+semantics; the bag gate remains per-token. Pins:
+`tests/test_trigram_soft_ranking_probe.py` (6 tests).
