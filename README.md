@@ -410,3 +410,39 @@ overlaps), `tests/test_threshold_sweep.py` (zebra margin),
 and 1.01) and `tests/test_transition_coded_probe.py`
 (replacement-variant step 0). Still attested adjacency, not
 grammar or semantics; the bag gate remains per-token.
+
+Scoped-gate longitudinal probe (probe-first; behaviour unchanged,
+version stays 0.16.0): PR #26 pinned the scoped start-pair gate on
+fresh, one-sleep and own-speech-blocked canonical brains. This chunk
+extends those pins longitudinally and ships tests/docs only -- zero
+code change, thresholds 0.35 / 0.25 / 0.12 unchanged. Measured:
+fresh distinct and disjoint-zebra sequential overlaps are identical
+after 1, 2 and 3 sleep cycles with spoken lines/modes unchanged;
+own-speech-blocked step 0 stays pair-scored at a=0.762712 /
+the=0.75 across one sleep while later pair steps degrade but stay
+validated (ACOMP shows 0.754098 -> 0.639344, TEL shows
+0.754098 -> 0.557377); prompt-only and own-speech-only zebra stays
+refused after sleeps ([0.673913, 0.0, 0.0] and [0.361702, 0.0, 0.0]
+token-scored step 0, both pair steps 0.0, generate stays
+no_generation / unknown_start). Longitudinal spoken sequences:
+respond("a") x24 fresh extends the PR #26 pin with no drift (turns
+1-7 recall, turn 8 generated_novel crossing, turns 9-10 recall,
+turns 11-24 recall "a"); a sleep after turn 4 removes that crossing
+(twelve ACOMP recalls, then recall "a" from turn 13) -- sleep
+consolidation changing longitudinal chat behaviour, pinned exactly,
+not a code change in this chunk. say() x20 fresh extends the
+ten-turn pin (first ten identical) and a sleep after turn 5 leaves
+the spoken sequence identical, while after 20 says
+generate_novel refuses both seeds (all crossings already own
+speech) and ACOMP evidence is degraded but validated -- with the
+sleep-mid step-1 overlap (0.571429) differing from fresh (0.698413)
+at the same spoken history. Background consolidation: a
+deterministic snapshot swapped in with a tail-taught zebra line
+replayed leaves ACOMP/TEL at fresh values and zebra validated at
+degraded [0.75, 0.786885, 0.766667] (vs [0.983333, 1.0, 1.0] taught
+pre-consolidation), unchanged by a second cycle; the threaded
+swap speaks the same lines and validates (ACOMP later steps 1.0 in
+that call order). Exact overlaps are pinned in probed call order --
+pool drives are stateful. Still attested adjacency, not grammar or
+semantics; the bag gate remains per-token. Pins:
+`tests/test_scoped_longitudinal_probe.py` (8 tests).
