@@ -629,3 +629,24 @@ Exact overlaps are pinned in probed call order -- pool drives are
 stateful. Still attested adjacency-plus-context, not grammar or
 semantics; the bag gate remains per-token. Pins:
 `tests/test_trigram_soft_ranking_probe.py` (6 tests).
+
+Blocked own-speech x30, two-sleep probe (bounded; tests/docs only,
+version stays 0.16.0): PR #27 left the second sleep unpinned after
+a monolithic x30 probe hit the 600-second cap. This focused route
+kept the same state (30 own hearings of the two canonical taught
+lines), but split the two consolidations into separate one-cycle
+calls and checked only those two lines at each boundary. The
+intermediate brain was serialized between the two investigation
+commands, so each bounded half completed below the cap; the test
+pins the equivalent single focused sequence.
+
+Both lines were validated before sleep and after each of two cycles,
+with no further overlap change on cycle two: ACOMP
+`[0.762712, 0.730159, 0.639344, 0.774194]`, telescope
+`[0.75, 0.766667, 0.557377, 0.766667]`. Each cycle replayed 168
+memories and recorded 377090 pool strengthenings, with zero pruning.
+This resolves the repeated-sleep question for this exact x30
+canonical state only; it does not generalize to every own-speech
+history or more than two cycles. No code behavior or existing
+expectation changed. Pin: `tests/test_scoped_longitudinal_probe.py`
+(`TestBlockedSecondSleep`).
