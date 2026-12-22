@@ -650,3 +650,19 @@ canonical state only; it does not generalize to every own-speech
 history or more than two cycles. No code behavior or existing
 expectation changed. Pin: `tests/test_scoped_longitudinal_probe.py`
 (`TestBlockedSecondSleep`).
+
+Three-source, two-bridge generation probe (tests/docs only; production
+code and version 0.16.0 unchanged): a bounded three-line construction
+uses A "the telescope shows rings", B "the compass shows north at
+sunrise colors softly", and C "sunrise paints distant clouds". From
+the default start, `generate_novel(max_tokens=10, node_budget=64)`
+returns "the telescope shows north at sunrise paints distant clouds".
+The path first crosses A to B at `shows` -> `north`, then crosses B
+to C at `sunrise` -> `paints`; provenance lists all three sources,
+each of the eight generated steps is sequentially validated, and the
+final line passes both sequential and bag gates. This pins only this
+specific three-line graph shape: attested transitions can support two
+source switches in one output, but this is still fragment
+recombination, not evidence of grammar or meaning, and does not show
+that arbitrary larger source sets generalize. Pin:
+`tests/test_three_source_crossing_probe.py`.
