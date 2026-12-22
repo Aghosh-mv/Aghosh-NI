@@ -370,5 +370,55 @@ class TestBackgroundConsolidationEdges(unittest.TestCase):
         self.assertEqual(tb.predict_next("shows")["token"], "north")
 
 
+
+class TestBlockedSecondSleep(unittest.TestCase):
+    def test_blocked_x30_two_single_sleep_cycles_stay_pinned(self):
+        """Bounded reproduction of PR #27's unpinned blocked sleep-2 case.
+
+        Keep the exact x30 own-speech state, but isolate this one
+        canonical workload and call one consolidation cycle at a
+        time. The previous monolithic x30 sleep-2 probe hit the
+        600-second cap; this focused run checkpoints the intermediate
+        state during investigation and pins only the two canonical
+        lines after each cycle.
+        """
+        tb = _taught([ACOMP, TEL])
+        _own_many(tb, 30)
+
+        validated, overlaps = _overlaps(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.762712, 0.746032, 0.754098, 0.774194])
+        validated, overlaps = _overlaps(tb, TEL.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.75, 0.766667, 0.754098, 0.766667])
+
+        first = tb.brain.sleep(cycles=1)
+        self.assertEqual(first["replayed_memories"], 168)
+        self.assertEqual(first["pool"]["strengthenings"], 377090)
+        self.assertEqual(first["pool"]["pruned_weights"], 0)
+        validated, overlaps = _overlaps(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.762712, 0.730159, 0.639344, 0.774194])
+        validated, overlaps = _overlaps(tb, TEL.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.75, 0.766667, 0.557377, 0.766667])
+
+        second = tb.brain.sleep(cycles=1)
+        self.assertEqual(second["replayed_memories"], 168)
+        self.assertEqual(second["pool"]["strengthenings"], 377090)
+        self.assertEqual(second["pool"]["pruned_weights"], 0)
+        validated, overlaps = _overlaps(tb, ACOMP.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.762712, 0.730159, 0.639344, 0.774194])
+        validated, overlaps = _overlaps(tb, TEL.split())
+        self.assertTrue(validated)
+        self.assertEqual(overlaps,
+                         [0.75, 0.766667, 0.557377, 0.766667])
+
 if __name__ == "__main__":
     unittest.main()
